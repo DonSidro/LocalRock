@@ -163,6 +163,8 @@ import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
 import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 import androidx.compose.material.icons.filled.Videocam
 import com.kodraliu.localrock.shared.model.Scene
+import com.kodraliu.localrock.shared.vacuum.ACTIVE_CLEANING_STATES
+import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.DockCapabilities
 import com.kodraliu.localrock.shared.http.currentEpochSeconds
 import kotlinx.datetime.Instant
@@ -220,10 +222,6 @@ private val ROUTE_OPTIONS = listOf(
 
 private val DEEP_ROUTES = setOf(MopRoute.DEEP, MopRoute.DEEP_PLUS)
 
-private val ACTIVE_CLEANING_STATES = setOf(
-    VacuumStateCodes.CLEANING, VacuumStateCodes.SEGMENT_CLEANING,
-    VacuumStateCodes.ZONED_CLEANING, VacuumStateCodes.SPOT_CLEANING,
-)
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -241,6 +239,7 @@ fun VacuumDetailScreen(
     onHistory: () -> Unit,
 ) {
     val status by viewModel.status.collectAsState()
+    val cleanProgress by viewModel.cleanProgress.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val mapRotation by viewModel.mapRotation.collectAsState()
     val map3DYaw by viewModel.map3DYaw.collectAsState()
@@ -585,6 +584,7 @@ fun VacuumDetailScreen(
     val ControlBand: @Composable () -> Unit = {
         StatusBar(
             status = status,
+            cleanProgress = cleanProgress,
             lastCleanArea = lastCleanArea,
             onHistory = onHistory,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
@@ -1319,6 +1319,7 @@ private fun MapEmptyState(busy: Boolean, onLoadMap: () -> Unit, onRecover: () ->
 @Composable
 private fun StatusBar(
     status: VacuumStatus,
+    cleanProgress: CleanProgress,
     lastCleanArea: Long?,
     onHistory: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1411,6 +1412,10 @@ private fun StatusBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+                CleaningProgressBar(
+                    progress = cleanProgress,
+                    elapsedLabel = time,
                 )
             }
             Row(
