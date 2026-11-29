@@ -41,8 +41,11 @@ fun CleaningProgressBar(
     LaunchedEffect(progress.percent) {
         progress.percent?.let { if (it > maxSinceStart) maxSinceStart = it }
     }
+    // Same number for the bar and the caption, never moving backwards within the run, and right
+    // from the first frame rather than after the effect has raised the remembered max.
+    val shownPercent = maxOf(maxSinceStart, progress.percent ?: 0)
     val fraction by animateFloatAsState(
-        targetValue = maxSinceStart / 100f,
+        targetValue = shownPercent / 100f,
         label = "cleanProgress",
     )
 
@@ -54,7 +57,7 @@ fun CleaningProgressBar(
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
         val caption = when {
-            progress.percent != null -> "${maxSinceStart}%" + breakSuffix(progress)
+            progress.percent != null -> "$shownPercent%" + breakSuffix(progress)
             elapsedLabel != null -> "In progress · $elapsedLabel"
             else -> "In progress"
         }
