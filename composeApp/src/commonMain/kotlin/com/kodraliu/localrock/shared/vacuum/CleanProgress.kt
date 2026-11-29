@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.shared.vacuum
 
+import com.kodraliu.localrock.shared.notify.CLEANING_STATES
+
 /**
  * How far through its current clean job a robot is, derived from [VacuumStatus].
  *
@@ -35,19 +37,11 @@ data class CleanProgress(
     }
 }
 
-/** The states in which the robot is actually cleaning; breaks are a different [CleanProgress.Phase]. */
-internal val ACTIVE_CLEANING_STATES = setOf(
-    VacuumStateCodes.CLEANING,
-    VacuumStateCodes.SEGMENT_CLEANING,
-    VacuumStateCodes.ZONED_CLEANING,
-    VacuumStateCodes.SPOT_CLEANING,
-)
-
 /**
  * Mid-job states the robot passes through *inside* one clean job: heading back to the dock to
  * recharge, washing or drying the mop, emptying the bin. They are not the end, so a progress
- * display must stay up through them with its percent frozen; the end is [VacuumStatus.jobOver]
- * once in_cleaning clears.
+ * display must stay up through them with its percent frozen; the end is in_cleaning clearing
+ * once the job is over.
  */
 internal val MID_JOB_STATES = setOf(
     VacuumStateCodes.RETURNING_HOME,
@@ -56,7 +50,6 @@ internal val MID_JOB_STATES = setOf(
     VacuumStateCodes.WASHING_MOP,
     VacuumStateCodes.GOING_TO_WASH_MOP,
     VacuumStateCodes.DRYING_MOP,
-    VacuumStateCodes.RETURNING_TO_DOCK_FOR_DRYING,
     VacuumStateCodes.EMPTYING_BIN,
 )
 
@@ -64,12 +57,16 @@ internal val MID_JOB_STATES = setOf(
  * True while a clean job is running: the robot is cleaning, paused, or on a mid-job break, and
  * [VacuumStatus.inCleaning] is non-zero. in_cleaning stays set through the breaks inside one job
  * (recharging, washing the mop) and goes to 0 only when the job is over — the same boundary the
- * notifications use. A robot that does not report it at all is taken at its word on the state
- * alone, which is the same behavior [com.kodraliu.localrock.shared.notify.RobotMonitor] uses.
+ * notifications use. A robot that does not report the field at all is taken at its word on the
+ * state alone, the same rule [com.kodraliu.localrock.shared.notify.RobotEvents] applies: only
+ * the cleaning states and PAUSED count, so a robot sitting on its dock has no job.
  */
 internal val VacuumStatus.jobActive: Boolean
-    get() = state in (ACTIVE_CLEANING_STATES + MID_JOB_STATES + setOf(VacuumStateCodes.PAUSED)) &&
-        (inCleaning ?: 1) != 0
+    get() = if (inCleaning == null) {
+        state in (CLEANING_STATES + setOf(VacuumStateCodes.PAUSED))
+    } else {
+        state in (CLEANING_STATES + MID_JOB_STATES + setOf(VacuumStateCodes.PAUSED)) && inCleaning != 0
+    }
 
 /**
  * Derive the job progress for the current [status]. Pure, so it is testable without Compose.
@@ -81,7 +78,7 @@ fun VacuumStatus.toCleanProgress(): CleanProgress {
     val phase = when (state) {
         VacuumStateCodes.PAUSED -> CleanProgress.Phase.Paused
         in MID_JOB_STATES -> CleanProgress.Phase.Break
-        in ACTIVE_CLEANING_STATES -> CleanProgress.Phase.Cleaning
+        in CLEANING_STATES -> CleanProgress.Phase.Cleaning
         else -> CleanProgress.Phase.Over
     }
     val percent = cleanPercent?.coerceIn(0, 100)

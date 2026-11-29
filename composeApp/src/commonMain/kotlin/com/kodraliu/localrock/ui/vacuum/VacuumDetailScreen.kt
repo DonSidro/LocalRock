@@ -163,7 +163,7 @@ import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
 import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 import androidx.compose.material.icons.filled.Videocam
 import com.kodraliu.localrock.shared.model.Scene
-import com.kodraliu.localrock.shared.vacuum.ACTIVE_CLEANING_STATES
+import com.kodraliu.localrock.shared.notify.CLEANING_STATES
 import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.DockCapabilities
 import com.kodraliu.localrock.shared.http.currentEpochSeconds
@@ -678,7 +678,7 @@ fun VacuumDetailScreen(
                 onRotate = { if (map3D) viewModel.turnMap3DBy(90f) else viewModel.rotateMap90() },
                 onToggle3D = { viewModel.setMap3D(!map3D) },
                 mapViewport = mapViewport,
-                faintRoute = status.state !in ACTIVE_CLEANING_STATES && status.state != VacuumStateCodes.PAUSED,
+                faintRoute = status.state !in CLEANING_STATES && status.state != VacuumStateCodes.PAUSED,
                 modifier = modifier,
             )
         }
@@ -1351,7 +1351,7 @@ private fun StatusBar(
         else -> MaterialTheme.colorScheme.onSurface
     }
 
-    val cleaningNow = status.state in ACTIVE_CLEANING_STATES
+    val cleaningNow = status.state in CLEANING_STATES
     val detail = buildList {
         if (area != null) add(if (cleaningNow) "$area so far" else "$area last clean")
         if (time != null) add(time)
@@ -1456,7 +1456,7 @@ private fun ControlBar(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isCleaning = status.state in ACTIVE_CLEANING_STATES
+    val isCleaning = status.state in CLEANING_STATES
     val isPaused = status.state == VacuumStateCodes.PAUSED
     val mopping = (status.waterBoxCustomMode ?: WaterBoxMode.OFF) != WaterBoxMode.OFF
 

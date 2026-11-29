@@ -38,9 +38,8 @@ fun CleaningProgressBar(
     if (!progress.jobActive) return
 
     var maxSinceStart by remember { mutableStateOf(0) }
-    LaunchedEffect(progress.jobActive, progress.percent) {
-        if (!progress.jobActive) maxSinceStart = 0
-        else progress.percent?.let { if (it > maxSinceStart) maxSinceStart = it }
+    LaunchedEffect(progress.percent) {
+        progress.percent?.let { if (it > maxSinceStart) maxSinceStart = it }
     }
     val fraction by animateFloatAsState(
         targetValue = maxSinceStart / 100f,
@@ -55,7 +54,7 @@ fun CleaningProgressBar(
             trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
         val caption = when {
-            progress.percent != null -> "${progress.percent}%" + breakSuffix(progress)
+            progress.percent != null -> "${maxSinceStart}%" + breakSuffix(progress)
             elapsedLabel != null -> "In progress · $elapsedLabel"
             else -> "In progress"
         }
@@ -78,14 +77,12 @@ fun CleaningProgressBar(
     }
 }
 
-@Composable
 private fun breakSuffix(progress: CleanProgress): String = when (progress.phase) {
     CleanProgress.Phase.Break -> " · on a break"
     CleanProgress.Phase.Paused -> " · paused"
     else -> ""
 }
 
-@Composable
 private fun phaseLabel(progress: CleanProgress): String = when (progress.phase) {
     CleanProgress.Phase.Cleaning -> "Cleaning"
     CleanProgress.Phase.Paused -> "Paused"

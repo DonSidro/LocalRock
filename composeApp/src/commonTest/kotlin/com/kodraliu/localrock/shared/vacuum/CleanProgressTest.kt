@@ -50,6 +50,19 @@ class CleanProgressTest {
     }
 
     @Test
+    fun a_docked_robot_that_does_not_report_in_cleaning_has_no_job() {
+        val progress = cleaning.copy(state = VacuumStateCodes.CHARGING, inCleaning = null).toCleanProgress()
+        assertFalse(progress.jobActive)
+        assertEquals(CleanProgress.Phase.Over, progress.phase)
+    }
+
+    @Test
+    fun a_robot_without_in_cleaning_on_its_dock_does_not_read_as_a_break() {
+        val progress = washing.copy(inCleaning = null).toCleanProgress()
+        assertFalse(progress.jobActive)
+    }
+
+    @Test
     fun a_mid_job_break_keeps_the_job_active_but_freezes_the_phase() {
         val progress = recharging.copy(cleanPercent = 61).toCleanProgress()
         assertTrue(progress.jobActive)
