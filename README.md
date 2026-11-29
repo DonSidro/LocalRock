@@ -136,7 +136,11 @@ Some features rely on server changes that are not in a released version of [`loc
 - **Self‑hosted** — run it with Node.js 20+, or with the ready‑made Docker image (amd64, arm64, arm/v7) on a home server, NAS or Raspberry Pi.
 
 ```bash
-docker run -d --name localrock-web --restart unless-stopped   -p 8080:8080   -e LOCALROCK_PASSWORD=choose-a-long-password   -v localrock-data:/app/data   ghcr.io/donsidro/localrock-web:latest
+docker run -d --name localrock-web --restart unless-stopped \
+  -p 8080:8080 \
+  -e LOCALROCK_PASSWORD=choose-a-long-password \
+  -v localrock-data:/app/data \
+  ghcr.io/donsidro/localrock-web:latest
 ```
 
 Then open `http://<that computer's address>:8080`. Full setup, Compose and configuration are in the [LocalRock Web README](https://github.com/DonSidro/LocalRock-Web#readme).
