@@ -88,6 +88,24 @@ class CleanProgressTest {
     }
 
     @Test
+    fun mop_setup_is_a_mid_job_break() {
+        // Real device data: the mop is attached between emptying the bin and the mop pass.
+        val progress = cleaning.copy(state = VacuumStateCodes.SETUP_MOP, cleanPercent = 45).toCleanProgress()
+        assertTrue(progress.jobActive)
+        assertEquals(CleanProgress.Phase.Break, progress.phase)
+        assertEquals(45, progress.percent)
+    }
+
+    @Test
+    fun mop_teardown_is_a_mid_job_break() {
+        // Real device data: the mop is detached at the start of the job, charging -> 34 -> cleaning.
+        val progress = cleaning.copy(state = VacuumStateCodes.TEARDOWN_MOP, cleanPercent = 0).toCleanProgress()
+        assertTrue(progress.jobActive)
+        assertEquals(CleanProgress.Phase.Break, progress.phase)
+        assertEquals(0, progress.percent)
+    }
+
+    @Test
     fun a_break_then_end_lifecycle_does_not_come_back_active() {
         val sequence = listOf(
             cleaning.copy(cleanPercent = 20),

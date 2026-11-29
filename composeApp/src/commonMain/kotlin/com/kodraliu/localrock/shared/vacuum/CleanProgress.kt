@@ -27,8 +27,9 @@ data class CleanProgress(
         Paused,
 
         /**
-         * Mid-job break: returning to the dock to recharge, washing or drying the mop. The robot
-         * is not cleaning and the percentage is frozen, but the job is not over.
+         * Mid-job break: returning to the dock to recharge, washing or drying the mop, attaching
+         * or detaching the mop. The robot is not cleaning and the percentage is frozen, but the
+         * job is not over.
          */
         Break,
 
@@ -39,9 +40,14 @@ data class CleanProgress(
 
 /**
  * Mid-job states the robot passes through *inside* one clean job: heading back to the dock to
- * recharge, washing or drying the mop, emptying the bin. They are not the end, so a progress
- * display must stay up through them with its percent frozen; the end is in_cleaning clearing
- * once the job is over.
+ * recharge, washing or drying the mop, emptying the bin, and attaching or detaching the mop.
+ * They are not the end, so a progress display must stay up through them with its percent frozen;
+ * the end is in_cleaning clearing once the job is over.
+ *
+ * [SETUP_MOP] and [TEARDOWN_MOP] are confirmed on a real clean-then-mop run (QX Revo Ultra 2):
+ * the robot detaches the mop at the start of the job (charging → 34 → cleaning) and attaches it
+ * in the middle, between emptying the bin and the mop pass (22 → 33 → 25 → cleaning). Both are
+ * passive robot reports; no app command triggers either.
  */
 internal val MID_JOB_STATES = setOf(
     VacuumStateCodes.RETURNING_HOME,
@@ -51,6 +57,8 @@ internal val MID_JOB_STATES = setOf(
     VacuumStateCodes.GOING_TO_WASH_MOP,
     VacuumStateCodes.DRYING_MOP,
     VacuumStateCodes.EMPTYING_BIN,
+    VacuumStateCodes.SETUP_MOP,
+    VacuumStateCodes.TEARDOWN_MOP,
 )
 
 /**
