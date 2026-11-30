@@ -168,10 +168,14 @@ internal const val SAVE_MAP_TYPE_WALL = 1
 internal const val SAVE_MAP_TYPE_MAP_INDEX = 100
 
 /**
- * The map index save_map needs, from the robot's map list: known only when the robot holds exactly
- * one map (the captured case). Null otherwise.
+ * The map index map edits need. With one saved map it is that map (the captured case). With several, it is
+ * the map the robot reports as loaded ([loadedMapFlag], from map_status), since the live map the editor
+ * shows is always the loaded one (#113). Null when that can't be told: no saved map, or several and the
+ * robot names none of them as loaded.
  */
-fun saveMapIndex(floorMaps: List<FloorMap>): Int? = floorMaps.singleOrNull()?.mapFlag
+fun saveMapIndex(floorMaps: List<FloorMap>, loadedMapFlag: Int? = null): Int? =
+    floorMaps.singleOrNull()?.mapFlag
+        ?: loadedMapFlag?.takeIf { flag -> floorMaps.any { it.mapFlag == flag } }
 
 /**
  * Reasons [map]'s restrictions can't be saved safely, or null when they can. save_map replaces
@@ -191,11 +195,12 @@ private const val MOP_ONLY_AREAS_BLOCK = 23
 
 /**
  * Map edits name the map they change by its mapFlag (save_map's `[100, n]`, and `"map_index": n` on
- * carpets and thresholds). The map being edited is only certain when the robot holds exactly one map.
- * That map need not be map 0: a robot that once had a second floor can keep its only map as map 1.
+ * carpets and thresholds). That map need not be map 0: a robot that once had a second floor can keep its
+ * only map as map 1. With several maps it is the loaded one, so edits are blocked until the robot says
+ * which map that is.
  */
 fun mapIndexBlocker(mapIndex: Int?): String? =
-    if (mapIndex == null) "Saving map edits is only supported on robots with a single saved map for now." else null
+    if (mapIndex == null) "LocalRock can't tell which saved map the robot has loaded, so map edits can't be saved. Load a map under Maps and try again." else null
 
 fun restrictionVertexCount(walls: Int, zones: Int): Int = walls * 2 + zones * 4
 
