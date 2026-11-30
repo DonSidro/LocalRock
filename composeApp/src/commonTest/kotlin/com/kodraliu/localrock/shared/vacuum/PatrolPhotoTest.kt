@@ -57,8 +57,8 @@ class PatrolPhotoTest {
         val thumbs = parsePatrolThumbnails(data)
         assertEquals(2, thumbs.size)
         assertEquals(listOf(29950, 25150, 320, 240, 90), thumbs[0].let { listOf(it.x, it.y, it.width, it.height, it.angle) })
-        assertTrue(thumbs[0].png.contentEquals(a))
-        assertTrue(thumbs[1].png.contentEquals(b))
+        assertTrue(thumbs[0].image.contentEquals(a))
+        assertTrue(thumbs[1].image.contentEquals(b))
         assertEquals(270, thumbs[1].angle)
     }
 
@@ -69,5 +69,45 @@ class PatrolPhotoTest {
         assertFailsWith<com.kodraliu.localrock.shared.protocol.RoborockProtocolException> {
             parsePatrolThumbnails(data.copyOfRange(0, data.size - 4))
         }
+    }
+
+    // A JPEG start and end marker around a few bytes, the shape the a328 sends (#159).
+    private fun jpeg(vararg body: Int) =
+        byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte()) + body.map { it.toByte() }.toByteArray() +
+            byteArrayOf(0xff.toByte(), 0xd9.toByte())
+
+    @Test
+    fun uncompressedJpegRecordsArePassedThroughAndRead() {
+        // The a328 sends cipher_suite 0 thumbnails without gzip: four 192 x 144 JPEGs per cruise point.
+        val images = listOf(jpeg(1), jpeg(2, 3), jpeg(4, 5, 6), jpeg(7))
+        val data = ByteArray(12) + images.map { record(26000, 25600, 192, 144, 0, it) }.reduce { a, b -> a + b }
+        val thumbs = parsePatrolThumbnails(unpackPlainPatrolPayload(data))
+        assertEquals(4, thumbs.size)
+        images.zip(thumbs).forEach { (expected, thumb) ->
+            assertTrue(thumb.image.contentEquals(expected))
+            assertEquals(192, thumb.width)
+            assertEquals(144, thumb.height)
+        }
+    }
+
+    @Test
+    fun gzippedRecordsAreStillUnzipped() {
+        val data = ByteArray(12) + record(1, 2, 320, 240, 90, byteArrayOf(1, 2, 3))
+        val zipped = gzip(data)
+        assertTrue(unpackPlainPatrolPayload(zipped).contentEquals(data))
+    }
+
+    @Test
+    fun aBodyThatIsNeitherGzipNorRecordsIsRefused() {
+        assertFailsWith<PatrolPhotoException> { unpackPlainPatrolPayload(ByteArray(40) { 0x55 }) }
+        assertFailsWith<PatrolPhotoException> { unpackPlainPatrolPayload(ByteArray(12)) }
+        val truncated = (ByteArray(12) + record(1, 2, 3, 4, 5, jpeg(1, 2, 3))).let { it.copyOfRange(0, it.size - 2) }
+        assertFailsWith<PatrolPhotoException> { unpackPlainPatrolPayload(truncated) }
+    }
+
+    private fun gzip(data: ByteArray): ByteArray {
+        val sink = okio.Buffer()
+        okio.GzipSink(sink).use { it.write(okio.Buffer().write(data), data.size.toLong()) }
+        return sink.readByteArray()
     }
 }
