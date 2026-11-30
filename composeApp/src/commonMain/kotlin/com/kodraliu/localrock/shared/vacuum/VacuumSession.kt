@@ -83,8 +83,15 @@ class VacuumSession(
     /** Photos asked for with get_photo, by request id. */
     private val pendingBlobs = mutableMapOf<Int, PendingBlob>()
 
-    /** [keys] is the RSA key pair a cipher_suite 1 request was made with, null for a plain one. */
-    private class PendingBlob(val keys: RsaKeyPair?, val result: CompletableDeferred<ByteArray>)
+    /**
+     * [keys] is the RSA key pair a cipher_suite 1 request was made with, null for a plain one. [unpackPlain] turns a
+     * plain body into the request's data, and throws when the body isn't that data.
+     */
+    private class PendingBlob(
+        val keys: RsaKeyPair?,
+        val result: CompletableDeferred<ByteArray>,
+        val unpackPlain: (ByteArray) -> ByteArray = ::gunzip,
+    )
 
     /** Which cipher_suite get_patrol_photo worked with on this robot, once one has. */
     private var patrolCipher: Int? = null
@@ -172,7 +179,7 @@ class VacuumSession(
                         getPatrolPhotoParams(publicKey, security, taskId, x, y, photoId, type, CIPHER_SUITE_RSA, OFFICIAL_PARAMS_ENDPOINT)
                     }
                 } else {
-                    requestBlob("get_patrol_photo", security, wait, null) { publicKey ->
+                    requestBlob("get_patrol_photo", security, wait, null, ::unpackPlainPatrolPayload) { publicKey ->
                         getPatrolPhotoParams(publicKey, security, taskId, x, y, photoId, type)
                     }
                 }
@@ -196,6 +203,7 @@ class VacuumSession(
         security: SecurityData,
         timeoutMs: Long,
         keys: RsaKeyPair?,
+        unpackPlain: (ByteArray) -> ByteArray = ::gunzip,
         params: (publicKey: JsonElement) -> JsonElement,
     ): ByteArray {
         check(!demo && collectorJob != null) { "Session must be started before $method" }
@@ -206,7 +214,7 @@ class VacuumSession(
                 ?: throw RoborockProtocolException("get_random_pkey did not return a public key")
         }
         val requestId = nextRequestId()
-        val pendingBlob = PendingBlob(keys, CompletableDeferred())
+        val pendingBlob = PendingBlob(keys, CompletableDeferred(), unpackPlain)
         val blob = pendingBlob.result
         mutex.withLock { pendingBlobs[requestId] = pendingBlob }
         try {
@@ -473,9 +481,14 @@ class VacuumSession(
         val target = mutex.withLock { pendingBlobs[raw.requestId] } ?: return
         val keys = target.keys
         if (keys == null) {
-            runCatching { gunzip(raw.body) }
+            runCatching { target.unpackPlain(raw.body) }
                 .onSuccess { target.result.complete(it) }
-                .onFailure { println("[VacLocal] photo frame decode failed") }
+                .onFailure {
+                    println("[VacLocal] photo frame decode failed: ${it.message}")
+                    // A patrol body that is neither gzip nor photo records fails now, so the other cipher suite
+                    // is tried without waiting out the timeout. Other failures still wait, as before.
+                    if (it is PatrolPhotoException) target.result.completeExceptionally(it)
+                }
         } else {
             runCatching { decryptOfficialBody(raw.header, raw.body, keys) }
                 .onSuccess { target.result.complete(it) }

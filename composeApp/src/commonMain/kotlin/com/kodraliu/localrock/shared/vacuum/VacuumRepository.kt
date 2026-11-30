@@ -1022,7 +1022,7 @@ class VacuumRepository(
         read("led_status") { session.getLedStatus() }
             ?.let { _robotSettings.update { s -> s.copy(ledEnabled = it == 1) } }
         read("carpet_clean_mode") { session.getCarpetCleanMode() }
-            ?.let { _robotSettings.update { s -> s.copy(carpetMode = it) } }
+            ?.let { _robotSettings.update { s -> s.copy(carpetMode = it, carpetDynamicLiftSeen = s.carpetDynamicLiftSeen || it == CARPET_MODE_DYNAMIC_LIFT) } }
     }
 
     // The screen only changes once the robot has said ok, so a refused change is not shown as if it
@@ -1046,8 +1046,14 @@ class VacuumRepository(
     }
 
     suspend fun setCarpetMode(mode: Int) {
-        session.setCarpetCleanMode(mode).requireOk("set_carpet_clean_mode")
-        _robotSettings.update { it.copy(carpetMode = mode) }
+        try {
+            session.setCarpetCleanMode(mode).requireOk("set_carpet_clean_mode")
+        } catch (e: RobotCommandException) {
+            // A bad value is remembered for the picker; other refusals (-10007 invalid status) can depend on the moment.
+            if (e.code() == CARPET_MODE_REFUSED_CODE) _robotSettings.update { it.copy(carpetModesRefused = it.carpetModesRefused + mode) }
+            throw e
+        }
+        _robotSettings.update { it.copy(carpetMode = mode, carpetModesRefused = it.carpetModesRefused - mode) }
     }
 
     private val _betaFeatures = MutableStateFlow<List<BetaFeatureState>>(emptyList())
