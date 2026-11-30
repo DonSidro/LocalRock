@@ -309,7 +309,7 @@ tests/                  # protocol/contract fixtures & tests
 | RSA (onboarding crypto) | Yes | Yes |
 | Phone Wi‑Fi pairing (Add vacuum) | Yes | Yes |
 
-**Map editor note:** saving zones, walls, carpets and thresholds is currently limited to robots with a **single saved map**; on a multi‑level robot those tools are disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet.
+**Map editor note:** on a multi‑level robot, zones, walls, carpets and thresholds are saved to the map the robot has **loaded**. To edit another floor, load it under Maps first. If the robot doesn't report which map is loaded, those tools stay disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet.
 
 **Camera live view note:** off by default on both platforms — see [Camera live view](#camera-live-view).
 
@@ -358,7 +358,7 @@ cd LocalRock
 - Each install generates a unique client id, so multiple devices should coexist. If you built an older revision, update — this was fixed by folding a per‑install id into the MQTT client id.
 
 **The map editor's zone tools are greyed out**
-- Saving zones, walls, carpets and thresholds is only supported on robots with a single saved map for now.
+- On a robot with several maps, the editor needs the robot to report which map is loaded. Load the map you want to edit under **Maps** and open the editor again.
 
 **There is no camera button**
 - Turn on **Settings → Experimental video**. The button only shows on the models listed in [Camera live view](#camera-live-view).

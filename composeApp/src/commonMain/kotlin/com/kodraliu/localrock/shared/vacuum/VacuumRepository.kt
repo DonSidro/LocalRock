@@ -639,21 +639,29 @@ class VacuumRepository(
      * A robot without carpet areas or thresholds answers their command with unknown_method (S7).
      * The other categories are still saved and read back, the kind joins [unsupportedMapEdits], and
      * [UnsupportedMapEditException] says what was not saved.
+     *
+     * [editedMapIndex] is the map the editor showed. On a robot with several maps, the robot's status is
+     * read again first, and nothing is sent if it has since loaded another map (#113).
      */
     suspend fun saveMapEdits(
         noGoZones: List<MapZone>,
         walls: List<VirtualWall>,
         carpets: List<MapZone>,
         thresholds: List<MapZone>,
+        editedMapIndex: Int? = null,
     ): Unit = mapEditMutex.withLock {
         val map = editableMap()
         runCatching { fetchFloorMaps() }
         if (!_floorMapsLoaded.value) {
             throw MapEditException("Couldn't read the robot's saved maps, so nothing was saved. Try again.")
         }
-        val mapIndex = saveMapIndex(_floorMaps.value)
+        if (_floorMaps.value.size > 1) refreshStatus()
+        val mapIndex = saveMapIndex(_floorMaps.value, _status.value.loadedMapFlag)
         mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
         val index = mapIndex!!
+        if (editedMapIndex != null && editedMapIndex != index) {
+            throw MapEditException("The robot loaded another map while you were editing, so nothing was saved. Reopen the editor and try again.")
+        }
         val restrictionsChanged = !restrictionsMatch(map, noGoZones, map.noMopZones, walls)
         val carpetsChanged = !sameZones(carpets, map.carpetAreas)
         val thresholdsChanged = !sameZones(thresholds, map.thresholds)

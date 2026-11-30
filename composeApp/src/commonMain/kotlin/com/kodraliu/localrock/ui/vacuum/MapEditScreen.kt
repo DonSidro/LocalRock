@@ -274,7 +274,7 @@ fun MapEditScreen(
         mapHasCarpets = pm?.carpetAreas?.isNotEmpty() == true,
         mapHasThresholds = pm?.thresholds?.isNotEmpty() == true,
     )
-    val mapIndex = saveMapIndex(floorMaps)
+    val mapIndex = saveMapIndex(floorMaps, status.loadedMapFlag)
     // Carpets and thresholds only need the map index; no-go zones and walls also need save_map to
     // be safe on this map.
     // Until the robot's map list arrives nothing is blocked for drawing; only Save waits for it.
@@ -569,7 +569,7 @@ fun MapEditScreen(
                     val savedWalls = walls
                     runEdit("Saved. The robot's map shows the changes.") {
                         try {
-                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips)
+                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips, editedMapIndex = mapIndex)
                         } catch (e: UnsupportedMapEditException) {
                             // The rest is saved and read back; showing the robot's map again drops
                             // the shapes it can't store.
