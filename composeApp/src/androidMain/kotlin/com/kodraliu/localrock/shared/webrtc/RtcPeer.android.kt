@@ -1,6 +1,7 @@
 package com.kodraliu.localrock.shared.webrtc
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import com.kodraliu.localrock.shared.protocol.appContextOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -199,13 +200,31 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
                 savedSpeaker = audio.isSpeakerphoneOn
             }
             audio.mode = AudioManager.MODE_IN_COMMUNICATION
-            audio.isSpeakerphoneOn = true
+            useSpeaker(audio, true)
         } else {
             savedMode?.let { audio.mode = it }
-            savedSpeaker?.let { audio.isSpeakerphoneOn = it }
+            savedSpeaker?.let { useSpeaker(audio, it) }
             savedMode = null
             savedSpeaker = null
         }
+    }
+
+    // setCommunicationDevice replaces the speakerphone switch on Android 12+; older versions and failures use the old call.
+    @Suppress("DEPRECATION")
+    private fun useSpeaker(audio: AudioManager, on: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val done = runCatching {
+                if (on) {
+                    val speaker = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    speaker != null && audio.setCommunicationDevice(speaker)
+                } else {
+                    audio.clearCommunicationDevice()
+                    true
+                }
+            }.getOrDefault(false)
+            if (done) return
+        }
+        audio.isSpeakerphoneOn = on
     }
 
     override fun close() {
