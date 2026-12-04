@@ -9,7 +9,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material3.*
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.Alignment
@@ -35,6 +37,7 @@ import com.kodraliu.localrock.shared.vacuum.camera.CameraVideoTest
 import com.kodraliu.localrock.shared.vacuum.camera.CameraVideoQuality
 import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
 import com.kodraliu.localrock.shared.vacuum.camera.CameraModelSupport
+import com.kodraliu.localrock.shared.vacuum.camera.CameraPinVault
 import com.kodraliu.localrock.shared.vacuum.camera.cameraModelSupport
 import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 
@@ -79,7 +82,13 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
     val qualityError by live.qualityError.collectAsState()
     val motionError by motion.error.collectAsState()
     val cleanupWarning by live.cleanupWarning.collectAsState()
-    // Existing credentials are kept only for this screen's foreground lifetime.
+    // Existing credentials are kept only for this screen's foreground lifetime unless the user opts into Keystore storage.
+    val duid = viewModel.repository.duid
+    val biometricSupported = remember { CameraPinVault.isSupported }
+    var hasSavedPin by remember(duid) { mutableStateOf(biometricSupported && CameraPinVault.hasSavedPin(duid)) }
+    var rememberPin by remember(duid) { mutableStateOf(false) }
+    var biometricBusy by remember { mutableStateOf(false) }
+    var autoPromptedBiometric by remember(duid) { mutableStateOf(false) }
     var pin by remember(viewModel) { mutableStateOf("") }
     var typed by remember(viewModel) { mutableStateOf(false) }
     var selectedTest by remember { mutableStateOf(CameraVideoTest.OEM_MATCH) }
@@ -101,13 +110,39 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
             if (!pendingCameraStart) live.start(pin, test, quality)
         }
     }
-    fun submitEntry(test: CameraVideoTest = CameraVideoTest.OEM_MATCH, quality: CameraVideoQuality = preferredQuality) {
+    fun submitEntry(
+        test: CameraVideoTest = CameraVideoTest.OEM_MATCH,
+        quality: CameraVideoQuality = preferredQuality,
+        overrideCredential: String? = null,
+    ) {
         if (!canConnectNow || viewing) return
-        val credential = pin
+        val credential = overrideCredential ?: pin
         dismissKeyboard()
         entry.submit(credential) {
             pin = credential
+            if (biometricSupported && rememberPin && overrideCredential == null) {
+                entryScope.launch {
+                    if (CameraPinVault.savePin(duid, credential)) {
+                        hasSavedPin = true
+                        rememberPin = false
+                    }
+                }
+            }
             start(test, quality)
+        }
+    }
+
+    LaunchedEffect(canConnect, biometricSupported, hasSavedPin, viewing, state) {
+        if (canConnect && biometricSupported && hasSavedPin && !viewing &&
+            state == CameraLiveSession.State.Idle && !autoPromptedBiometric && !biometricBusy && !checkingCredential
+        ) {
+            autoPromptedBiometric = true
+            biometricBusy = true
+            val saved = CameraPinVault.unlockPin(duid)
+            biometricBusy = false
+            if (!saved.isNullOrBlank()) {
+                submitEntry(overrideCredential = saved)
+            }
         }
     }
 
@@ -244,6 +279,31 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
                             else "If your robot cannot stream while docked, move it off the dock using its normal controls before testing.", textAlign = TextAlign.Center)
                         if (controlsAllowed) CameraCleaningButton(viewModel, motion)
                         motionError?.let { Text(it, color = Color.Yellow, textAlign = TextAlign.Center) }
+                        if (biometricSupported && hasSavedPin && !checkingCredential) {
+                            Button(
+                                enabled = !biometricBusy,
+                                onClick = {
+                                    biometricBusy = true
+                                    entryScope.launch {
+                                        val saved = CameraPinVault.unlockPin(duid)
+                                        biometricBusy = false
+                                        if (!saved.isNullOrBlank()) {
+                                            submitEntry(overrideCredential = saved)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Default.Fingerprint, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Unlock with biometrics")
+                            }
+                            TextButton(onClick = {
+                                CameraPinVault.clearPin(duid)
+                                hasSavedPin = false
+                            }) {
+                                Text("Forget saved PIN", color = Color.LightGray)
+                            }
+                        }
                         Text("Enter your existing camera PIN or pattern. Activate remote viewing in the official Roborock app before switching to the local server.",
                             textAlign = TextAlign.Center)
                         if (typed) {
@@ -276,6 +336,20 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
                         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             CameraVideoQuality.entries.forEach {quality->
                                 FilterChip(selected=preferredQuality==quality,onClick={preferredQuality=quality},enabled=!checkingCredential,label={Text(quality.name)})
+                            }
+                        }
+                        if (biometricSupported && !hasSavedPin && !checkingCredential) {
+                            Row(
+                                Modifier.toggleable(
+                                    value = rememberPin,
+                                    role = Role.Checkbox,
+                                    onValueChange = { rememberPin = it },
+                                ).padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = rememberPin, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Remember PIN with biometrics", color = Color.White)
                             }
                         }
                         if (typed || showConnectionTests) Button(onClick={submitEntry()},enabled=pin.isNotBlank() && !checkingCredential) {Text("Open video")}
