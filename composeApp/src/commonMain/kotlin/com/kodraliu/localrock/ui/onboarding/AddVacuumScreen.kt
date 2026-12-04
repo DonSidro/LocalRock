@@ -66,6 +66,7 @@ import com.kodraliu.localrock.shared.onboarding.posixTzFromIana
 import com.kodraliu.localrock.shared.onboarding.sanitizeStackServer
 import com.kodraliu.localrock.shared.onboarding.supportedIanaTimezones
 import com.kodraliu.localrock.ui.LocalAppContainer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -180,11 +181,26 @@ private class AddVacuumModel(
                             outcome.guidance.asSuffix()
                     is PairOutcome.TimedOut -> _result.value = timedOutText(outcome)
                 }
+                // The device list only reloads when it opens or is pulled, so without this it keeps
+                // showing "Not paired yet" for a vacuum that has just paired.
+                refreshDeviceList()
             } catch (e: Throwable) {
                 _error.value = describe(e)
             } finally {
                 _running.value = false
             }
+        }
+    }
+
+    private suspend fun refreshDeviceList() {
+        try {
+            container.deviceRepository.refresh()
+            container.deviceRepository.probeReachability()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Pairing itself is done; the list still reloads on its own when pulled.
+            println("[VacLocal] device list refresh after pairing failed: ${e.message}")
         }
     }
 

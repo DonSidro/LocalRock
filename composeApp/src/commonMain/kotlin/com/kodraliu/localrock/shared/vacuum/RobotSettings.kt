@@ -11,6 +11,10 @@ data class RobotSettings(
     val childLock: Boolean = false,
     val ledEnabled: Boolean = true,
     val carpetMode: Int = 1, // set_carpet_clean_mode: 0 avoid, 1 rise (vacuum only), 2 vacuum and mop, 3 dynamic lift
+    /** The robot has reported Dynamic lift while the app had it open, so it stays a choice after a change (#35). */
+    val carpetDynamicLiftSeen: Boolean = false,
+    /** Carpet modes the robot refused as a bad value (-10005), so the picker can say this robot doesn't take them (#35). */
+    val carpetModesRefused: Set<Int> = emptySet(),
 )
 
 /** The levels the volume picker offers, as change_sound_volume values (0-100). */
@@ -119,11 +123,23 @@ data class ValleySettings(
  */
 data class FloorMap(val name: String, val mapFlag: Int, val savedAt: Long? = null, val backupAt: Long? = null)
 
-/** Dynamic lift is a robot-side value some models report; the official app lists it only when it is the current mode. */
+/**
+ * Dynamic lift is a robot-side value some models report. The official app lists it only when it is the current mode;
+ * LocalRock keeps listing it once the robot has reported it, so it can be chosen again after a change (#35).
+ */
 const val CARPET_MODE_DYNAMIC_LIFT = 3
 
+/** `set_carpet_clean_mode` refuses a value this robot does not take with this code (Saros 20 Neo, #35). */
+const val CARPET_MODE_REFUSED_CODE = -10005
+
 /** Labels for `set_carpet_clean_mode` in value order (0 avoid, 1 rise, 2 vacuum and mop), as the official app names them. */
-fun carpetModeOptions(current: Int): List<String> {
+fun carpetModeOptions(current: Int, dynamicLiftSeen: Boolean = false): List<String> {
     val base = listOf("Avoid carpet", "Rise (vacuum only)", "Vacuum and mop (can wet carpet)")
-    return if (current == CARPET_MODE_DYNAMIC_LIFT) base + "Dynamic lift" else base
+    return if (current == CARPET_MODE_DYNAMIC_LIFT || dynamicLiftSeen) base + "Dynamic lift" else base
 }
+
+/** The carpet mode picker's choices, with a note on each mode the robot has refused. */
+fun carpetModeChoices(settings: RobotSettings): List<FeatureChoice> =
+    carpetModeOptions(settings.carpetMode, settings.carpetDynamicLiftSeen).mapIndexed { value, label ->
+        FeatureChoice(value, label, if (value in settings.carpetModesRefused) "This robot doesn't accept this mode" else null)
+    }

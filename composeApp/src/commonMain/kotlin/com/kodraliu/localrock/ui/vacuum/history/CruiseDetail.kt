@@ -156,7 +156,7 @@ private fun CruisePointRow(
     var attempt by remember(taskId, point) { mutableStateOf(0) }
     LaunchedEffect(taskId, point, attempt) {
         failure = null
-        runCatching { loadThumbnails(taskId, point.x, point.y).map { it.png.decodeToImageBitmap() } }
+        runCatching { loadThumbnails(taskId, point.x, point.y).map { it.image.decodeToImageBitmap() } }
             .onSuccess { photos = it }
             .onFailure {
                 if (it is CancellationException) throw it
