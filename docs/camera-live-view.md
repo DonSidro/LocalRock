@@ -36,7 +36,7 @@ credential check and clears the entry. No credential check or video connection i
 started without opting in. Retries and connection tests use the same permission.
 
 Experimental models have video viewing, fullscreen framing and
-audio calls on iPhone under the same opt-in. Opening video leaves audio off; tap
+audio calls under the same opt-in. Opening video leaves audio off; tap
 the microphone icon to start a call explicitly. Microphone, robot-audio mute and
 speaker-volume controls are available during the call. Audio behavior can differ
 by model, so report video and audio results separately. Driving, Pin-and-Go,
@@ -122,10 +122,10 @@ not taken over by a direction press.
 Open **Options** to see received frame dimensions when available, updating while
 the settings dialog is open.
 If HD cannot connect, choose **Retry in SD**.
-## Voice calls on iPhone
+## Voice calls
 
 Audio is off when video starts. Tap the **green microphone icon** after video connects to hear the
-robot and speak through its speaker. Allow microphone access if iOS asks. The call
+robot and speak through its speaker. Allow microphone access if prompted. The call
 uses the existing video connection; audio is not saved. The icon becomes a red
 hang-up button during a call; tap it to stop audio while keeping video open.
 The same Start/End call actions are also available as labeled buttons in video settings.
@@ -136,9 +136,8 @@ change the volume heard at the robot only when selected; starting a call does no
 change that volume. Exiting or backgrounding video ends the call. An interruption
 mutes the microphone; unmute it explicitly to resume speaking.
 
-Voice calls are experimental. They are currently
-available in the iPhone build, including opted-in untested models; Android call
-controls remain unavailable. Video and audio calls have only been tested on S7 MaxV.
+Voice calls are experimental and available on both iOS and Android, including
+opted-in experimental models.
 
 **Activate Remote Viewing** and **Deactivate Remote Viewing** remain disabled and
 send no commands. Stopping a viewer does not deactivate remote viewing. LocalRock

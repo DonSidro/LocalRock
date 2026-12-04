@@ -1,24 +1,35 @@
 package com.kodraliu.localrock
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.shared.notify.RobotNotifications
+import com.kodraliu.localrock.shared.webrtc.AndroidMicPermission
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var container: AppContainer
 
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        AndroidMicPermission.onResult(granted)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        AndroidMicPermission.attach { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
 
         container = (application as LocalRockApp).container
         openRobotFrom(intent)
@@ -34,6 +45,11 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent { App(container) }
+    }
+
+    override fun onDestroy() {
+        AndroidMicPermission.detach()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
