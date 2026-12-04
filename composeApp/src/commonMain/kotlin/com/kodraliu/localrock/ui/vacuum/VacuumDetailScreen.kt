@@ -241,10 +241,6 @@ fun VacuumDetailScreen(
 ) {
     val status by viewModel.status.collectAsState()
     val cleanProgress by viewModel.cleanProgress.collectAsState()
-    DisposableEffect(viewModel) {
-        viewModel.repository.setLiveMapRate(true)
-        onDispose { viewModel.repository.setLiveMapRate(false) }
-    }
     val busy by viewModel.busy.collectAsState()
     val mapRotation by viewModel.mapRotation.collectAsState()
     val map3DYaw by viewModel.map3DYaw.collectAsState()

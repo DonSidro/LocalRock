@@ -289,8 +289,8 @@ class VacuumRepository(
 
     /**
      * A screen that shows the map calls this with true while it is open and false when it closes, so the
-     * robot's icon keeps up while the robot is moving. The official app asks for a map diff about every
-     * 1.2 s; screens that overlap (one opens as another closes) are counted.
+     * robot's icon keeps up while the robot is moving. Only the camera live view uses it; the detail screen
+     * keeps the normal rate. Overlapping callers are counted.
      */
     fun setLiveMapRate(on: Boolean) {
         liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
@@ -300,7 +300,7 @@ class VacuumRepository(
         var waited = 0L
         while (true) {
             val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
-            if (waited >= (if (live) LIVE_MAP_POLL_MS else normalMs)) break
+            if (waited >= mapPollIntervalMs(live, normalMs)) break
             delay(250)
             waited += 250
         }
@@ -1484,7 +1484,6 @@ class VacuumRepository(
         val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
         val ConsumableJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
         const val MAP_FAST_POLL_MS = 8_000L
-        const val LIVE_MAP_POLL_MS = 1_200L
         const val MAP_IDLE_POLL_MS = 60_000L
         const val MAP_RETRY_MS = 5_000L
         /** Map requests after a floor switch, [MAP_FAST_POLL_MS] apart: about a minute and a half. */
@@ -1576,6 +1575,8 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
     }.toMap()
 }
 
+
+internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
 
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     battery = fresh.battery ?: battery,
