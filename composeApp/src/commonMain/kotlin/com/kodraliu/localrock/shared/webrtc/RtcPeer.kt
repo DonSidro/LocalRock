@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.shared.webrtc
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -34,8 +35,15 @@ interface RtcPeer {
     fun setMicrophoneMuted(muted: Boolean) {}
     fun setRemoteAudioMuted(muted: Boolean) {}
     fun stopVoiceCall() {}
+    val supportsCapture: Boolean get() = false
+    val isRecording: StateFlow<Boolean> get() = DefaultNotRecording
+    suspend fun captureSnapshot(): String = error("Snapshot is unavailable on this platform")
+    suspend fun startRecording() { error("Recording is unavailable on this platform") }
+    suspend fun stopRecording(): String? = null
     fun close()
 }
+
+private val DefaultNotRecording: StateFlow<Boolean> = MutableStateFlow(false)
 
 expect val liveViewSupported: Boolean
 
