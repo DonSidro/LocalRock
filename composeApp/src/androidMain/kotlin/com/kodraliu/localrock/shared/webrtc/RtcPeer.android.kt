@@ -56,6 +56,13 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
 
     val videoTrack = MutableStateFlow<VideoTrack?>(null)
 
+    private val _isRecording = MutableStateFlow(false)
+    override val isRecording: StateFlow<Boolean> = _isRecording
+    override val supportsCapture: Boolean = true
+    private val captureLock = Any()
+    private var activeRecorder: AndroidVideoRecorder? = null
+    private var closed: Boolean = false
+
     private val pc: PeerConnection
 
     init {
@@ -151,7 +158,40 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
         }
     }
 
+    override suspend fun captureSnapshot(): String {
+        val ctx = appContextOrNull() ?: throw RuntimeException("Android context not initialized")
+        val track = videoTrack.value ?: throw RuntimeException("Video stream is not ready")
+        return AndroidSnapshotCapture.capture(ctx, track)
+    }
+
+    override suspend fun startRecording() {
+        val ctx = appContextOrNull() ?: throw RuntimeException("Android context not initialized")
+        val track = videoTrack.value ?: throw RuntimeException("Video stream is not ready")
+        synchronized(captureLock) {
+            check(!closed) { "Video connection closed" }
+            if (activeRecorder != null) return
+            val rec = AndroidVideoRecorder(ctx, track)
+            rec.start()
+            activeRecorder = rec
+            _isRecording.value = true
+        }
+    }
+
+    override suspend fun stopRecording(): String? {
+        val rec = synchronized(captureLock) {
+            _isRecording.value = false
+            activeRecorder.also { activeRecorder = null }
+        } ?: return null
+        return rec.stopAndSave()
+    }
+
     override fun close() {
+        val rec = synchronized(captureLock) {
+            closed = true
+            _isRecording.value = false
+            activeRecorder.also { activeRecorder = null }
+        }
+        rec?.abort()
         videoTrack.value = null
         _connectionState.value = RtcConnectionState.CLOSED
         runCatching { pc.close() }
