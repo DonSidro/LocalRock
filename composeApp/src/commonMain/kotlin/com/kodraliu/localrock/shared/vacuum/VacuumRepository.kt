@@ -183,6 +183,23 @@ class VacuumRepository(
     val unresponsive: StateFlow<Boolean> = unansweredPolls.unresponsive
 
     private var pollJob: Job? = null
+
+    private val _petSearchActive = MutableStateFlow(false)
+    private val petSearch = PetSearchTracker()
+    private val petClock = kotlin.time.TimeSource.Monotonic.markNow()
+    private var petSearchTimeoutJob: Job? = null
+
+    /** True while a patrol that this app started as a pet search is running, so it can say "Searching for pets". */
+    val petSearchActive: StateFlow<Boolean> = _petSearchActive
+
+    init {
+        // The flag lives from the start of the pet search until the patrol ends, the robot docks or it times out.
+        scope.launch {
+            _status.collect {
+                if (petSearch.active) _petSearchActive.value = petSearch.onState(it.state, petClock.elapsedNow().inWholeMilliseconds)
+            }
+        }
+    }
     private var dpsJob: Job? = null
     private var mapPollJob: Job? = null
     private var floorSwitchRefreshJob: Job? = null
@@ -253,7 +270,7 @@ class VacuumRepository(
                     .onFailure { println("[VacLocal] fetchMap FAILED: ${it::class.simpleName}: ${it.message}") }
                 // Until a map has arrived, ask again soon: sitting out the idle minute after a
                 // failed first request left the screen without a map for up to two minutes.
-                delay(
+                waitForNextMapPoll(
                     when {
                         !loaded -> MAP_RETRY_MS
                         _status.value.state in ACTIVE_STATES -> MAP_FAST_POLL_MS
@@ -264,6 +281,28 @@ class VacuumRepository(
         }
     }
 
+
+    @kotlin.concurrent.Volatile
+    private var liveMapViewers = 0
+
+    /**
+     * A screen that shows the map calls this with true while it is open and false when it closes, so the
+     * robot's icon keeps up while the robot is moving. Only the camera live view uses it; the detail screen
+     * keeps the normal rate. Overlapping callers are counted.
+     */
+    fun setLiveMapRate(on: Boolean) {
+        liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
+    }
+
+    private suspend fun waitForNextMapPoll(normalMs: Long) {
+        var waited = 0L
+        while (true) {
+            val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
+            if (waited >= mapPollIntervalMs(live, normalMs)) break
+            delay(250)
+            waited += 250
+        }
+    }
 
     suspend fun forceReconnect() {
         runCatching { mqttClient.forceReconnect() }
@@ -529,6 +568,13 @@ class VacuumRepository(
             throw IllegalStateException("Dock the robot and finish its current task before looking for your pet")
         }
         session.startPetSearch().requireOk("app_start_pet_patrol")
+        petSearch.start(petClock.elapsedNow().inWholeMilliseconds)
+        _petSearchActive.value = true
+        petSearchTimeoutJob?.cancel()
+        petSearchTimeoutJob = scope.launch {
+            delay(PetSearchTracker.TIMEOUT_MS)
+            _petSearchActive.value = petSearch.onTick(petClock.elapsedNow().inWholeMilliseconds)
+        }
     }
 
     suspend fun fetchMatterStatus(): MatterInfo? =
@@ -1481,6 +1527,7 @@ class VacuumRepository(
             VacuumStateCodes.ZONED_CLEANING,
             VacuumStateCodes.SEGMENT_CLEANING,
             VacuumStateCodes.MAPPING,
+            VacuumStateCodes.PATROLLING,
         )
     }
 }
@@ -1532,6 +1579,8 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
     }.toMap()
 }
 
+
+internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
 
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     battery = fresh.battery ?: battery,
