@@ -114,9 +114,10 @@ class VacuumRepository(
     val robotFeatureSet: StateFlow<String?> = _robotFeatureSet
 
     private val _robotNewFeatureInfo = MutableStateFlow<Long?>(null)
-
-    /** The robot's `new_feature_info` number from the same answer; null until it has answered. */
     val robotNewFeatureInfo: StateFlow<Long?> = _robotNewFeatureInfo
+    private val _furnitureSupport = MutableStateFlow(FurnitureSupport.UNKNOWN)
+    val furnitureSupport: StateFlow<FurnitureSupport> = _furnitureSupport
+    private val featureReadMutex = Mutex()
 
     private val _robotIsFcc = MutableStateFlow<Boolean?>(null)
 
@@ -125,10 +126,19 @@ class VacuumRepository(
 
     suspend fun fetchRobotFeatureSet() {
         if (_robotFeatureSet.value != null && _robotNewFeatureInfo.value != null) return
+        fetchFurnitureSupport()
+    }
+
+    /** Refresh the shared feature snapshot; failed reads cannot authorize furniture writes. */
+    suspend fun fetchFurnitureSupport(): FurnitureSupport = featureReadMutex.withLock {
+        // Furniture writes require a fresh read; unrelated settings keep the last shared snapshot.
+        _furnitureSupport.value = FurnitureSupport.UNKNOWN
+        if (demo) return@withLock FurnitureSupport.UNKNOWN
         val result = session.getInitStatus().requireOk("app_get_init_status").result
         _robotIsFcc.value = isFccBuild(result)
         _robotFeatureSet.value = featureSetFromInitStatus(result)
         _robotNewFeatureInfo.value = newFeatureInfoFromInitStatus(result)
+        furnitureSupportFromFlags(_robotNewFeatureInfo.value).also { _furnitureSupport.value = it }
     }
 
     private val _dockSettings = MutableStateFlow(DockSettings())
@@ -554,6 +564,41 @@ class VacuumRepository(
 
     private val mapEditMutex = Mutex()
 
+    /** A furniture draft always starts from a successful fresh robot read, never a cached map. */
+    suspend fun loadFurnitureEditor(): FurnitureSnapshot = mapEditMutex.withLock { readFreshFurniture() }
+
+    suspend fun saveFurnitureEdits(baseline: FurnitureSnapshot, draft: List<FurniturePlacement>): FurnitureSnapshot =
+        mapEditMutex.withLock {
+            commitFurnitureEdits(baseline, draft, ::readFreshFurniture,
+                send = { method, params -> session.sendCommandRaw(method, params) })
+        }
+
+    private suspend fun readFreshFurniture(): FurnitureSnapshot {
+        if (demo) throw MapEditException("Furniture editing is not available in demo mode.")
+        val support = fetchFurnitureSupport()
+        support.blockedReason?.let { throw MapEditException(it) }
+        val statusResult = session.sendCommand("get_status").requireOk("get_status").result
+        val statusObject = (if (statusResult is JsonArray) statusResult.singleOrNull() else statusResult) as? JsonObject
+            ?: throw MapEditException("Couldn't read the robot's current status. Try refreshing.")
+        val fresh = ConsumableJson.decodeFromJsonElement(VacuumStatus.serializer(), statusObject)
+        _status.update { it.merge(fresh) }
+        if (fresh.state == null || fresh.inCleaning != 0 || fresh.state in ACTIVE_STATES)
+            throw MapEditException("Let the robot finish its current task before editing furniture.")
+        if (fresh.loadedMapFlag != 0)
+            throw MapEditException("Load the saved map before editing furniture.")
+        // Do not reuse a previously loaded map list if this request fails or has an unknown shape.
+        val response = session.getMultiMapsList().requireOk("get_multi_maps_list")
+        val result = response.result
+        val objectResult = (if (result is JsonArray) result.singleOrNull() else result) as? JsonObject
+        val maps = objectResult?.get("map_info") as? JsonArray
+        val onlyMap = maps?.singleOrNull() as? JsonObject
+        val mapIndex = (onlyMap?.get("mapFlag") as? JsonPrimitive)?.intOrNull
+        mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+        fetchMap()
+        val map = editableMap()
+        furnitureMapBlocker(map, mapIndex)?.let { throw MapEditException(it) }
+        return FurnitureSnapshot(map, support)
+    }
     /**
      * Map edit kinds (carpet areas, thresholds) this robot answered with unknown_method since the
      * app started. The editor greys out their tools.
@@ -983,7 +1028,7 @@ class VacuumRepository(
         read("led_status") { session.getLedStatus() }
             ?.let { _robotSettings.update { s -> s.copy(ledEnabled = it == 1) } }
         read("carpet_clean_mode") { session.getCarpetCleanMode() }
-            ?.let { _robotSettings.update { s -> s.copy(carpetMode = it) } }
+            ?.let { _robotSettings.update { s -> s.copy(carpetMode = it, carpetDynamicLiftSeen = s.carpetDynamicLiftSeen || it == CARPET_MODE_DYNAMIC_LIFT) } }
     }
 
     // The screen only changes once the robot has said ok, so a refused change is not shown as if it
@@ -1007,8 +1052,14 @@ class VacuumRepository(
     }
 
     suspend fun setCarpetMode(mode: Int) {
-        session.setCarpetCleanMode(mode).requireOk("set_carpet_clean_mode")
-        _robotSettings.update { it.copy(carpetMode = mode) }
+        try {
+            session.setCarpetCleanMode(mode).requireOk("set_carpet_clean_mode")
+        } catch (e: RobotCommandException) {
+            // A bad value is remembered for the picker; other refusals (-10007 invalid status) can depend on the moment.
+            if (e.code() == CARPET_MODE_REFUSED_CODE) _robotSettings.update { it.copy(carpetModesRefused = it.carpetModesRefused + mode) }
+            throw e
+        }
+        _robotSettings.update { it.copy(carpetMode = mode, carpetModesRefused = it.carpetModesRefused - mode) }
     }
 
     private val _betaFeatures = MutableStateFlow<List<BetaFeatureState>>(emptyList())

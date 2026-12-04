@@ -107,10 +107,11 @@ fun rememberMapBitmap(
     floorPlan: Boolean = true,
     textures: Boolean = true,
     showErased: Boolean = false,
+    drawFurniture: Boolean = true,
 ): ImageBitmap {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return remember(map, dark, drawRestrictions, floorPlan, textures, showErased) {
-        renderMap(map, if (dark) DarkPalette else SurfaceLightPalette, drawRestrictions, FloorLook(floorPlan, textures, showErased))
+    return remember(map, dark, drawRestrictions, floorPlan, textures, showErased, drawFurniture) {
+        renderMap(map, if (dark) DarkPalette else SurfaceLightPalette, drawRestrictions, FloorLook(floorPlan, textures, showErased), drawFurniture)
     }
 }
 
@@ -148,6 +149,7 @@ fun rememberMapLayers(map: ParsedMap, scale: Int, display: MapDisplay = MapDispl
  * changing any of it, so these layers are keyed on this and not on the object.
  */
 internal fun ParsedMap.floorKey(): List<Any?> = listOf(
+    furnitureBlocks,
     width, height, resolution, pixelOffsetLeft, pixelOffsetTop, format,
     grid.contentHashCode(), originalGrid?.contentHashCode(), carpetMask?.contentHashCode(), rooms,
     segmentMaterials, segmentMaterialDirections, zoneLines, eraserZones,
@@ -337,10 +339,11 @@ private fun ParsedMap.withEraserZones(cells: MapContentBounds?): MapContentBound
 }
 
 /** [drawRestrictions] is false for the editor, which draws the shapes it is editing itself. */
-private fun renderMap(map: ParsedMap, palette: MapPalette, drawRestrictions: Boolean, look: FloorLook): ImageBitmap {
+private fun renderMap(map: ParsedMap, palette: MapPalette, drawRestrictions: Boolean, look: FloorLook, drawFurniture: Boolean): ImageBitmap {
     val bitmap = ImageBitmap(map.width, map.height)
     val canvas = Canvas(bitmap)
     drawFloor(canvas, map, palette, look)
+    if (drawFurniture) drawMapFurniture(canvas, map, true)
     drawOverlays(canvas, map, palette, drawRestrictions)
     return bitmap
 }
@@ -355,13 +358,22 @@ private fun renderLayer(map: ParsedMap, palette: MapPalette, scale: Int, overlay
     val bitmap = ImageBitmap(map.width * scale, map.height * scale)
     val canvas = Canvas(bitmap)
     canvas.scale(scale.toFloat(), scale.toFloat())
-    if (overlay) drawOverlays(canvas, map, palette, drawRestrictions = true, includeRoute = false) else drawFloor(canvas, map, palette, look, strokes = false)
+    if (overlay) drawOverlays(canvas, map, palette, drawRestrictions = true, includeRoute = false) else {
+        drawFloor(canvas, map, palette, look, strokes = false)
+        drawMapFurniture(canvas, map, true)
+    }
     return bitmap
 }
 
-/** The room polygons' outlines and walls for the floor-plan look; empty when the map has none or [floorPlan] is off. */
-internal fun ParsedMap.floorPlanShapes(floorPlan: Boolean = true): List<FloorPlanShape> =
-    if (originalGrid != null && floorPlan) buildFloorPlan(zoneLines.filter { it.segment !in erasedRoomIds }, FloorPlanFrame(height)) else emptyList()
+/**
+ * The room polygons' outlines and walls for the floor-plan look; empty when the map has none, [floorPlan]
+ * is off, or the outlines do not fit the scanned floor (see [floorPlanFitsGrid]), so the cells are drawn.
+ */
+internal fun ParsedMap.floorPlanShapes(floorPlan: Boolean = true): List<FloorPlanShape> {
+    if (originalGrid == null || !floorPlan) return emptyList()
+    val shapes = buildFloorPlan(zoneLines.filter { it.segment !in erasedRoomIds }, FloorPlanFrame(height))
+    return if (floorPlanFitsGrid(shapes, grid, width, height)) shapes else emptyList()
+}
 
 private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, look: FloorLook, strokes: Boolean = true) {
     // The cells are masked by a rounded outline of the plan, so its edges are smooth rather than
