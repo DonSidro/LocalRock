@@ -185,20 +185,18 @@ class VacuumRepository(
     private var pollJob: Job? = null
 
     private val _petSearchActive = MutableStateFlow(false)
+    private val petSearch = PetSearchTracker()
+    private val petClock = kotlin.time.TimeSource.Monotonic.markNow()
+    private var petSearchTimeoutJob: Job? = null
 
     /** True while a patrol that this app started as a pet search is running, so it can say "Searching for pets". */
     val petSearchActive: StateFlow<Boolean> = _petSearchActive
 
     init {
-        // The flag lives from the start of the pet search until the robot has patrolled and stopped.
+        // The flag lives from the start of the pet search until the patrol ends, the robot docks or it times out.
         scope.launch {
-            var seenPatrolling = false
             _status.collect {
-                if (it.state == VacuumStateCodes.PATROLLING) seenPatrolling = true
-                else if (seenPatrolling) {
-                    seenPatrolling = false
-                    _petSearchActive.value = false
-                }
+                if (petSearch.active) _petSearchActive.value = petSearch.onState(it.state, petClock.elapsedNow().inWholeMilliseconds)
             }
         }
     }
@@ -570,7 +568,13 @@ class VacuumRepository(
             throw IllegalStateException("Dock the robot and finish its current task before looking for your pet")
         }
         session.startPetSearch().requireOk("app_start_pet_patrol")
+        petSearch.start(petClock.elapsedNow().inWholeMilliseconds)
         _petSearchActive.value = true
+        petSearchTimeoutJob?.cancel()
+        petSearchTimeoutJob = scope.launch {
+            delay(PetSearchTracker.TIMEOUT_MS)
+            _petSearchActive.value = petSearch.onTick(petClock.elapsedNow().inWholeMilliseconds)
+        }
     }
 
     suspend fun fetchMatterStatus(): MatterInfo? =
