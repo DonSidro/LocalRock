@@ -21,6 +21,7 @@ private val experimentalVideoModels = setOf(
     "roborock.vacuum.a117", // Qrevo Master
     "roborock.vacuum.a21",  // Qrevo Slim
     "roborock.vacuum.a135", // Qrevo Curv
+    "roborock.vacuum.a245", // Qrevo Curv 2 Flow
     "roborock.vacuum.a156", // Qrevo Edge
     "roborock.vacuum.a147", // Saros 10
     "roborock.vacuum.a144", // Saros 10R
