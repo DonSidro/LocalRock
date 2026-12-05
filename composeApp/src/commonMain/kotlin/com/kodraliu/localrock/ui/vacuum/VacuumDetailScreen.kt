@@ -1537,7 +1537,7 @@ private fun ControlBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isCleaning || isPaused) {
+            if (isCleaning || isPaused || (status.inCleaning ?: 0) != 0) {
                 FilledTonalIconButton(
                     onClick = onStop,
                     enabled = !busy,
