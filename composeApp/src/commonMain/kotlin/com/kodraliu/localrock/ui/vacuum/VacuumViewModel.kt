@@ -70,6 +70,7 @@ class VacuumViewModel(
         "Device $duid not found — navigate to DeviceList first to load devices"
     }
 
+    val duid: String = device.duid
     val deviceName: String = device.name
     val modelName: String? = container.deviceRepository.productsByDuid.value[duid]?.model
     val modelDisplayName: String? = productDisplayName(container.deviceRepository.productsByDuid.value[duid])
