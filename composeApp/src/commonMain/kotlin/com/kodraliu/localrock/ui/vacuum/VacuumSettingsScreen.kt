@@ -63,6 +63,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -109,6 +110,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.shared.vacuum.AdvertisedFeature
 import com.kodraliu.localrock.shared.vacuum.BetaFeatureState
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_OBSTACLE_PHOTOS
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_PET_MODE
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_PET_SNAPSHOT
 import com.kodraliu.localrock.shared.vacuum.FeatureChoice
 import com.kodraliu.localrock.shared.vacuum.choiceLabelFor
 import com.kodraliu.localrock.shared.vacuum.CleanRecord
@@ -207,6 +211,10 @@ fun VacuumSettingsScreen(
     val supportsMatter by viewModel.supportsMatter.collectAsState()
     val dockCapabilities by viewModel.dockCapabilities.collectAsState()
 
+    LaunchedEffect(Unit) {
+        runCatching { repository.fetchRobotSettings() }
+    }
+
     // Every feature the robot reports is read once, so a page with none is not offered. The list
     // grows when the robot's own flags arrive after the server's, and is read again then.
     LaunchedEffect(betaFeatureDefs) {
@@ -232,7 +240,10 @@ fun VacuumSettingsScreen(
                 route = SettingsRoute.Carpet
             },
             onFloor = if (betaFeatures.inSection(FeatureSection.FLOOR).isEmpty()) null else ({ route = SettingsRoute.Floor }),
-            onObstacle = if (betaFeatures.inSection(FeatureSection.OBSTACLE).isEmpty()) null else ({ route = SettingsRoute.Obstacle }),
+            onObstacle = if (betaFeatures.inSection(FeatureSection.OBSTACLE).isEmpty() && robotSettings.cameraStatus == null) null else ({
+                scope.launch { runCatching { repository.fetchRobotSettings() } }
+                route = SettingsRoute.Obstacle
+            }),
             onDockSettings = {
                 scope.launch {
                     runCatching { repository.fetchDockSettings() }
@@ -274,6 +285,10 @@ fun VacuumSettingsScreen(
             features = betaFeatures.inSection(FeatureSection.OBSTACLE),
             onToggle = { id, on -> viewModel.report { it.setBetaFeature(id, on) } },
             onChoice = { id, value -> viewModel.report { it.setBetaChoice(id, value) } },
+            cameraStatus = robotSettings.cameraStatus,
+            onTogglePetMode = { on -> viewModel.report { it.setPetModeEnabled(on) } },
+            onToggleObstaclePhotos = { on -> viewModel.report { it.setObstaclePhotosEnabled(on) } },
+            onTogglePetSnaps = { on -> viewModel.report { it.setPetSnapsEnabled(on) } },
             onBack = { route = SettingsRoute.Root },
         )
         SettingsRoute.BetaFeatures -> BetaFeaturesScreen(
@@ -352,6 +367,7 @@ fun VacuumSettingsScreen(
                 summary = cleanSummary,
                 loadMap = { repository.fetchCleanRecordMap(it) },
                 loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
+                loadPatrolOriginal = { task, x, y, photoId -> repository.fetchPatrolOriginal(task, x, y, photoId) },
                 mapRotation = mapRotation,
                 loadTimeline = repository::fetchCleanTimeline,
                 roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
@@ -418,6 +434,7 @@ fun VacuumHistoryScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
         summary = cleanSummary,
         loadMap = { repository.fetchCleanRecordMap(it) },
         loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
+        loadPatrolOriginal = { task, x, y, photoId -> repository.fetchPatrolOriginal(task, x, y, photoId) },
         mapRotation = mapRotation,
         loadTimeline = repository::fetchCleanTimeline,
         roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
@@ -1004,6 +1021,7 @@ private fun HistoryScreen(
     summary: CleanSummary?,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
     loadThumbnails: suspend (taskId: Long, x: Int, y: Int) -> List<PatrolThumbnail>,
+    loadPatrolOriginal: suspend (taskId: Long, x: Int, y: Int, photoId: String) -> ByteArray,
     mapRotation: Int,
     loadTimeline: suspend (CleanRecord) -> List<CleanTimelineStep>?,
     roomName: (Int) -> String?,
@@ -1040,7 +1058,7 @@ private fun HistoryScreen(
         CenteredContent {
             if (open != null) {
                 if (open.isCruise) {
-                    CruiseRecordDetail(open, loadMap, loadThumbnails, mapRotation, Modifier.padding(padding))
+                    CruiseRecordDetail(open, loadMap, loadThumbnails, loadPatrolOriginal, mapRotation, Modifier.padding(padding))
                 } else {
                     CleanRecordDetail(open, loadMap, loadTimeline, roomName, mapRotation, Modifier.padding(padding))
                 }
@@ -1847,6 +1865,10 @@ private fun FeatureSectionScreen(
     onToggle: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     onChoice: (String, Int) -> Unit = { _, _ -> },
+    cameraStatus: Int? = null,
+    onTogglePetMode: ((Boolean) -> Unit)? = null,
+    onToggleObstaclePhotos: ((Boolean) -> Unit)? = null,
+    onTogglePetSnaps: ((Boolean) -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
@@ -1858,6 +1880,57 @@ private fun FeatureSectionScreen(
     ) { padding ->
         CenteredContent {
             LazyColumn(contentPadding = padding) {
+                if (cameraStatus != null && onTogglePetMode != null && onToggleObstaclePhotos != null && onTogglePetSnaps != null) {
+                    val petModeOn = (cameraStatus and CAMERA_BIT_PET_MODE) != 0
+                    val obstaclePhotosOn = (cameraStatus and CAMERA_BIT_OBSTACLE_PHOTOS) != 0
+                    val petSnapsOn = (cameraStatus and CAMERA_BIT_PET_SNAPSHOT) != 0
+                    val petSnapsAllowed = petModeOn && obstaclePhotosOn
+                    item(key = "camera_pet_mode") {
+                        ListItem(
+                            headlineContent = { Text("Pet mode (I have pets)") },
+                            supportingContent = { Text("Enable pet recognition and Find my pet") },
+                            trailingContent = {
+                                Switch(
+                                    checked = petModeOn,
+                                    onCheckedChange = onTogglePetMode,
+                                )
+                            },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                    item(key = "camera_obstacle_photos") {
+                        ListItem(
+                            headlineContent = { Text("Obstacle photos") },
+                            supportingContent = { Text("Save encrypted photos of obstacles spotted during cleaning") },
+                            trailingContent = {
+                                Switch(
+                                    checked = obstaclePhotosOn,
+                                    onCheckedChange = onToggleObstaclePhotos,
+                                )
+                            },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                    item(key = "camera_pet_snaps") {
+                        ListItem(
+                            headlineContent = { Text("Pet snaps") },
+                            supportingContent = {
+                                Text(
+                                    if (petSnapsAllowed) "Save encrypted photos of pets during cleaning and Find my pet"
+                                    else "Enable Pet mode and Obstacle photos first"
+                                )
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = petSnapsOn,
+                                    enabled = petSnapsAllowed,
+                                    onCheckedChange = onTogglePetSnaps,
+                                )
+                            },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                }
                 items(features, key = { it.def.id }) { f ->
                     FeatureToggleRow(f, onToggle, onChoice)
                     HorizontalDivider(Modifier.padding(start = 72.dp))

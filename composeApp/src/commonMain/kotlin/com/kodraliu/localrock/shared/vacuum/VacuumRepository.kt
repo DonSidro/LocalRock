@@ -1023,7 +1023,27 @@ class VacuumRepository(
             ?.let { _robotSettings.update { s -> s.copy(ledEnabled = it == 1) } }
         read("carpet_clean_mode") { session.getCarpetCleanMode() }
             ?.let { _robotSettings.update { s -> s.copy(carpetMode = it, carpetDynamicLiftSeen = s.carpetDynamicLiftSeen || it == CARPET_MODE_DYNAMIC_LIFT) } }
+        read(null) { session.getCameraStatus() }
+            ?.let { _robotSettings.update { s -> s.copy(cameraStatus = it) } }
     }
+
+    private suspend fun updateCameraStatus(transform: (Int) -> Int) {
+        val current = session.getCameraStatus().result.asAnswerInt(null)
+            ?: _robotSettings.value.cameraStatus
+            ?: throw IllegalStateException("Camera status is not available on this robot")
+        val next = transform(current)
+        session.setCameraStatus(next).requireOk("set_camera_status")
+        _robotSettings.update { it.copy(cameraStatus = next) }
+    }
+
+    suspend fun setPetModeEnabled(enabled: Boolean) =
+        updateCameraStatus { withPetModeEnabled(it, enabled) }
+
+    suspend fun setObstaclePhotosEnabled(enabled: Boolean) =
+        updateCameraStatus { withObstaclePhotosEnabled(it, enabled) }
+
+    suspend fun setPetSnapsEnabled(enabled: Boolean) =
+        updateCameraStatus { withPetSnapshotEnabled(it, enabled) }
 
     // The screen only changes once the robot has said ok, so a refused change is not shown as if it
     // had been applied (#32).
@@ -1391,11 +1411,29 @@ class VacuumRepository(
     }
 
     private val patrolThumbnails = mutableMapOf<Triple<Long, Int, Int>, List<PatrolThumbnail>>()
+    private val patrolOriginals = mutableMapOf<String, ByteArray>()
 
     /** The thumbnails the robot took at one cruise point of a run, fetched once per point. */
     suspend fun fetchPatrolThumbnails(taskId: Long, x: Int, y: Int): List<PatrolThumbnail> = photoMutex.withLock {
         patrolThumbnails.getOrPut(Triple(taskId, x, y)) {
             parsePatrolThumbnails(session.fetchPatrolPhotoData(createSecurityData(rriotKeyProvider()), taskId, x, y))
+        }
+    }
+
+    /** Full-resolution original for a single cruise/pet patrol photo id (`type = 0`). */
+    suspend fun fetchPatrolOriginal(taskId: Long, x: Int, y: Int, photoId: String): ByteArray = photoMutex.withLock {
+        patrolOriginals.getOrPut("$taskId:$photoId") {
+            val raw = session.fetchPatrolPhotoData(
+                security = createSecurityData(rriotKeyProvider()),
+                taskId = taskId,
+                x = x,
+                y = y,
+                photoId = photoId,
+                type = PATROL_TYPE_ORIGINAL,
+            )
+            val isDirectImage = (raw.size >= 3 && raw[0] == 0xFF.toByte() && raw[1] == 0xD8.toByte()) ||
+                (raw.size >= 4 && raw[0] == 0x89.toByte() && raw[1] == 0x50.toByte() && raw[2] == 0x4E.toByte() && raw[3] == 0x47.toByte())
+            if (isDirectImage) raw else runCatching { parsePatrolThumbnails(raw).first().image }.getOrElse { raw }
         }
     }
 

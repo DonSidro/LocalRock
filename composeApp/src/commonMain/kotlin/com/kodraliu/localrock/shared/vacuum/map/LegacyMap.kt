@@ -139,6 +139,19 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
                 patrolTaskId = u32(bytes, off + 8).toLong() and 0xFFFFFFFFL
                 patrolPoints = parsePatrolPoints(bytes, off + blockHeaderLen, u32(bytes, off + 12), blockDataLen)
             }
+            BLOCK_PET_PATROL -> {
+                if (blockDataLen >= PET_PATROL_RECORD_BYTES) {
+                    if (patrolTaskId == 0L && blockHeaderLen >= 12) {
+                        patrolTaskId = u32(bytes, off + 8).toLong() and 0xFFFFFFFFL
+                    }
+                    patrolPoints = patrolPoints + parsePatrolPoints(
+                        bytes,
+                        off + blockHeaderLen,
+                        blockDataLen / PET_PATROL_RECORD_BYTES,
+                        blockDataLen,
+                    )
+                }
+            }
             BLOCK_ZONE_LINES -> zoneBlock = Triple(off, blockHeaderLen, blockDataLen)
             BLOCK_ERASER_ZONES -> eraserZones = parseEraserZones(bytes, off, blockHeaderLen, blockDataLen)
             in UNMODELED_RESTRICTION_BLOCKS ->
@@ -336,8 +349,10 @@ private fun parsePatrolPoints(bytes: ByteArray, body: Int, count: Int, dataLen: 
 }
 
 private const val BLOCK_PATROL = 37
+private const val BLOCK_PET_PATROL = 38
 private const val PATROL_FIXED_BYTES = 6
 private const val PATROL_ID_BYTES = 32
+private const val PET_PATROL_RECORD_BYTES = PATROL_FIXED_BYTES + PATROL_ID_BYTES
 
 /**
  * Block 55: u32 zone count at `off+8`, then per zone u16 segment, u16 point count, u16 point size and points of

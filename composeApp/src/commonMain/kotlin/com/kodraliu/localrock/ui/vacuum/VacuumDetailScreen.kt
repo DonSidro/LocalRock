@@ -7,6 +7,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -141,6 +143,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -187,7 +190,10 @@ import com.kodraliu.localrock.shared.vacuum.roomCleanModesFor
 import com.kodraliu.localrock.shared.vacuum.washFrequencyLabel
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
+import com.kodraliu.localrock.shared.notify.RobotNotification
+import com.kodraliu.localrock.shared.notify.platformRobotNotifier
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import com.kodraliu.localrock.shared.vacuum.modelSubtitle
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import com.kodraliu.localrock.ui.AppColors
@@ -275,6 +281,48 @@ fun VacuumDetailScreen(
     var sessionRoomIds by remember { mutableStateOf(emptyList<Int>()) }
     var panel by remember { mutableStateOf<DetailPanel?>(null) }
     var openObstacle by remember { mutableStateOf<MapObstacle?>(null) }
+    var petFoundAlert by remember { mutableStateOf<OpenPatrolPhoto?>(null) }
+    var openPetPhoto by remember { mutableStateOf<OpenPatrolPhoto?>(null) }
+    var seenPatrolTaskId by remember { mutableStateOf<Long?>(null) }
+    val patrolTaskId = parsedMap?.patrolTaskId ?: 0L
+    val patrolPoint = parsedMap?.patrolPoints?.firstOrNull()
+    LaunchedEffect(patrolTaskId, patrolPoint) {
+        if (seenPatrolTaskId == null) {
+            if (parsedMap != null) seenPatrolTaskId = patrolTaskId
+            return@LaunchedEffect
+        }
+        if (patrolTaskId != 0L && patrolTaskId != seenPatrolTaskId && patrolPoint != null) {
+            seenPatrolTaskId = patrolTaskId
+            val pid = patrolPoint.photoIds.firstOrNull()?.takeIf { it.isNotBlank() }
+            val bytes = runCatching {
+                if (pid != null) viewModel.repository.fetchPatrolOriginal(patrolTaskId, patrolPoint.x, patrolPoint.y, pid)
+                else viewModel.repository.fetchPatrolThumbnails(patrolTaskId, patrolPoint.x, patrolPoint.y).first().image
+            }.getOrNull() ?: runCatching {
+                viewModel.repository.fetchPatrolThumbnails(patrolTaskId, patrolPoint.x, patrolPoint.y).first().image
+            }.getOrNull()
+            if (bytes != null) {
+                val bmp = runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+                if (bmp != null) {
+                    petFoundAlert = OpenPatrolPhoto(
+                        taskId = patrolTaskId,
+                        point = patrolPoint,
+                        photoId = pid,
+                        initialBitmap = bmp,
+                        initialBytes = bytes,
+                    )
+                }
+                platformRobotNotifier().post(
+                    RobotNotification(
+                        duid = viewModel.duid,
+                        title = "Pet found!",
+                        body = "${viewModel.deviceName} spotted a pet and snapped a photo.",
+                        alert = false,
+                        imageBytes = bytes,
+                    )
+                )
+            }
+        }
+    }
     val twoPane = LocalWindowLayout.current.twoPane
     BackHandler(enabled = twoPane && sidePaneShowsPanel(panel)) { panel = null }
     val routines by viewModel.routines.collectAsState()
@@ -364,15 +412,28 @@ fun VacuumDetailScreen(
     }
 
     if (confirmFindPet) {
+        val robotSettings by viewModel.repository.robotSettings.collectAsState()
+        LaunchedEffect(Unit) { runCatching { viewModel.repository.fetchRobotSettings() } }
+        val needsPetMode = robotSettings.cameraStatus != null && !robotSettings.petModeEnabled
         AlertDialog(
             onDismissRequest = { confirmFindPet = false },
             title = { Text("Find my pet?") },
-            text = { Text("The robot leaves its dock and patrols the home with its camera. It can only start while docked and not cleaning.") },
+            text = {
+                Text(
+                    if (needsPetMode)
+                        "Pet mode (I have pets) is currently off — starting will turn Pet mode on so the robot can recognize pets. When it finds a pet, you'll be alerted here and the photo will also appear under History → Cruise. It can only start while docked and not cleaning."
+                    else
+                        "The robot leaves its dock and patrols the home with its camera. When it finds a pet, you'll be alerted here and the photo will also appear under History → Cruise. It can only start while docked and not cleaning."
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmFindPet = false
-                    viewModel.run("Looking for your pet") { it.startPetSearch() }
-                }) { Text("Start") }
+                    viewModel.run("Looking for your pet") {
+                        if (needsPetMode) it.setPetModeEnabled(true)
+                        it.startPetSearch()
+                    }
+                }) { Text(if (needsPetMode) "Enable & Start" else "Start") }
             },
             dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } },
         )
@@ -582,6 +643,47 @@ fun VacuumDetailScreen(
 
     // Status + controls live in one band so the phone and two-pane layouts cannot silently diverge.
     val ControlBand: @Composable () -> Unit = {
+        petFoundAlert?.let { alert ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clickable { openPetPhoto = alert },
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Row(
+                    Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        bitmap = alert.initialBitmap,
+                        contentDescription = "Pet found photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 72.dp, height = 54.dp)
+                            .clip(MaterialTheme.shapes.medium),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Pet found!",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            "Tap to view full-screen or save",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                    IconButton(onClick = { petFoundAlert = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
+        }
         StatusBar(
             status = status,
             cleanProgress = cleanProgress,
@@ -738,6 +840,14 @@ fun VacuumDetailScreen(
         ModalBottomSheet(onDismissRequest = { openObstacle = null }) {
             ObstacleSheetContent(obstacle, loadPhoto = { viewModel.repository.fetchObstaclePhoto(it) })
         }
+    }
+
+    openPetPhoto?.let { photo ->
+        FullScreenPatrolPhotoDialog(
+            photo = photo,
+            loadOriginal = { taskId, x, y, photoId -> viewModel.repository.fetchPatrolOriginal(taskId, x, y, photoId) },
+            onDismiss = { openPetPhoto = null },
+        )
     }
 
     if (!twoPane) panel?.let { current ->
