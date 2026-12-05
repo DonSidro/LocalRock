@@ -23,3 +23,4 @@ node_modules/
 /~/
 graphify-out/
 composeApp/release/
+androidApp/release/

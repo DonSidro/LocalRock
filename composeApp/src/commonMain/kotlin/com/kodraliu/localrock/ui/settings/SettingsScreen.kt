@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.ui.settings
 
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import com.kodraliu.localrock.ui.exceptBottom
 import com.kodraliu.localrock.ui.adaptive.CenteredContent
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +32,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -73,7 +73,7 @@ fun SettingsScreen(onDone: () -> Unit, allowCancel: Boolean) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Settings") },
                 navigationIcon = {
                     if (allowCancel) {

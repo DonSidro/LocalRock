@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -115,7 +117,7 @@ internal fun FurnitureEditScreen(viewModel: VacuumViewModel, onBack: () -> Unit,
     }
 
     Scaffold(topBar = {
-        TopAppBar(
+        AppTopBar(
             title = { Text("Furniture") },
             navigationIcon = {
                 IconButton(onClick = ::requestBack, enabled = !working) {
@@ -209,7 +211,7 @@ internal fun FurnitureEditScreen(viewModel: VacuumViewModel, onBack: () -> Unit,
             val action = discardAction; discardAction = null
             if (action == "reload") reload() else onBack()
         }) { Text(if (discardAction == "reload") "Reload" else "Discard") } },
-        dismissButton = { TextButton(onClick = { discardAction = null }) { Text("Keep editing") } },
+        dismissButton = { TextButton(onClick = { discardAction = null }) { Text("Keep editing") } }, modifier = Modifier.awayFromFold()
     )
     if (showCatalog) ModalBottomSheet(onDismissRequest = { showCatalog = false }) {
         Text("Add furniture", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)

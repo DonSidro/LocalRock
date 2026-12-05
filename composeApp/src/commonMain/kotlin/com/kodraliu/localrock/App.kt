@@ -24,6 +24,7 @@ import com.kodraliu.localrock.ui.SystemBarsAppearance
 import com.kodraliu.localrock.ui.VacDarkColorScheme
 import com.kodraliu.localrock.ui.VacLightColorScheme
 import com.kodraliu.localrock.ui.adaptive.ProvideWindowLayout
+import com.kodraliu.localrock.ui.adaptive.SideBarFrame
 import com.kodraliu.localrock.ui.messages.MessageBannerArea
 import com.kodraliu.localrock.ui.messages.TransientMessageHost
 import com.kodraliu.localrock.ui.navigation.AppNavHost
@@ -65,7 +66,7 @@ fun App(container: AppContainer) {
                     Column(Modifier.fillMaxSize()) {
                         MessageBannerArea(container.messages)
                         Box(Modifier.weight(1f)) {
-                            AppNavHost()
+                            SideBarFrame(modifier = Modifier.fillMaxSize()) { AppNavHost() }
                             TransientMessageHost(container.messages)
                         }
                     }

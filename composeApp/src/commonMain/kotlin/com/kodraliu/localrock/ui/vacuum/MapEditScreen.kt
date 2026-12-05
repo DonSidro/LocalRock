@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,7 +77,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -328,7 +329,7 @@ fun MapEditScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Edit map") },
                 navigationIcon = {
                     IconButton(onClick = requestBack) { Icon(Icons.Default.Close, "Close editor") }
@@ -583,7 +584,7 @@ fun MapEditScreen(
                     }
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showSaveConfirm = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { showSaveConfirm = false }) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
         )
     }
 
@@ -595,7 +596,7 @@ fun MapEditScreen(
             confirmButton = {
                 TextButton(onClick = { showDiscardConfirm = false; onBack() }) { Text("Discard") }
             },
-            dismissButton = { TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep editing") } },
+            dismissButton = { TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep editing") } }, modifier = Modifier.awayFromFold()
         )
     }
 
@@ -664,7 +665,7 @@ fun MapEditScreen(
                     }
                 }) { Text("Split") }
             },
-            dismissButton = { TextButton(onClick = { pendingSplit = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { pendingSplit = null }) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
         )
     }
 
@@ -692,7 +693,7 @@ fun MapEditScreen(
                     }
                 }) { Text("Merge") }
             },
-            dismissButton = { TextButton(onClick = { pendingMerge = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { pendingMerge = null }) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
         )
     }
 }

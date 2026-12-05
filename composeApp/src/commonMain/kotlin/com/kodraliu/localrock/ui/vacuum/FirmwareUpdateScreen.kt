@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +25,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -65,7 +66,7 @@ internal fun FirmwareUpdateScreen(viewModel: VacuumViewModel, onBack: () -> Unit
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Firmware update") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
@@ -133,7 +134,7 @@ internal fun FirmwareUpdateScreen(viewModel: VacuumViewModel, onBack: () -> Unit
                 )
             },
             confirmButton = { TextButton(onClick = { confirm = false; viewModel.startFirmwareUpdate() }) { Text("Update") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
         )
     }
 }

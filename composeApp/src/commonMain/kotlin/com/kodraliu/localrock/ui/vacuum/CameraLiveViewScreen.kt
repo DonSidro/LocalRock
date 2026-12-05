@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
@@ -169,7 +171,7 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
         contentColor = Color.White,
         contentWindowInsets = if (expanded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         topBar = {
-            if (!expanded) TopAppBar(
+            if (!expanded) AppTopBar(
                 title = { Text(if (viewing) "Remote viewing · ${selectedTest.code}" else "Remote viewing", color = Color.White) },
                 navigationIcon = {
                     IconButton(onClick = { requestExit(true) }) {
@@ -326,7 +328,7 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
             if (exitDialog) TextButton(onClick={finish()},enabled=!busy) {Text("End video only · keep cleaning")}
         }},
         confirmButton={TextButton(onClick={finish(returnToDock=true)},enabled=!busy) {Text("Return to dock")}},
-        dismissButton={TextButton(onClick={exitDialog=false;dockDialog=false},enabled=!busy) {Text("Cancel")}},
+        dismissButton={TextButton(onClick={exitDialog=false;dockDialog=false},enabled=!busy) {Text("Cancel")}}, modifier = Modifier.awayFromFold()
     )
 
 }

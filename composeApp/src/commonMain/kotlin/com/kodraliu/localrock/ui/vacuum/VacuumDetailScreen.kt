@@ -1,5 +1,8 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AboveAndBelowFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -109,7 +112,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -374,7 +376,7 @@ fun VacuumDetailScreen(
                     viewModel.run("Looking for your pet") { it.startPetSearch() }
                 }) { Text("Start") }
             },
-            dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
         )
     }
 
@@ -624,7 +626,7 @@ fun VacuumDetailScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = {
                     Column {
                         Text(viewModel.deviceName, style = MaterialTheme.typography.titleLarge)
@@ -726,11 +728,12 @@ fun VacuumDetailScreen(
         } else {
             // The map is the screen. Status and controls sit in a fixed band beneath it so the hero
             // never scrolls out of view and the primary action never moves under the thumb.
-            Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-                MapHero(Modifier.weight(1f).fillMaxSize())
-
-                ControlBand()
-            }
+            // On a partly folded iPhone Duo in laptop pose the map ends at the fold, controls below it.
+            AboveAndBelowFold(
+                top = { MapHero(Modifier.fillMaxSize()) },
+                bottom = { ControlBand() },
+                modifier = Modifier.fillMaxSize().padding(paddingValues),
+            )
         }
     }
 
@@ -2227,7 +2230,7 @@ private fun RadioPickerDialog(title: String, options: List<String>, selected: In
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2613,7 +2616,7 @@ private fun RenameMapDialog(floor: FloorMap, onConfirm: (String) -> Unit, onDism
                 Text("Rename")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2668,7 +2671,7 @@ private fun KeepMapDialog(
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Keep this map") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2743,7 +2746,7 @@ private fun BackupMapDialog(floor: FloorMap, picture: ParsedMap?, onConfirm: () 
             }
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Back up") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2769,7 +2772,7 @@ private fun RestoreBackupDialog(floor: FloorMap, picture: ParsedMap?, onConfirm:
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Restore") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2805,7 +2808,7 @@ private fun DeleteMapDialog(floor: FloorMap, onConfirm: () -> Unit, onDismiss: (
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Delete map") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 

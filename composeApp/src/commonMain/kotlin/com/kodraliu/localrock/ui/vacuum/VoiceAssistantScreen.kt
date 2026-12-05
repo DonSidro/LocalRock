@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -241,7 +241,7 @@ private fun VoiceHistoryScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
     val stamps = remember(messages) { voiceTimestampsShown(messages) }
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text(VoiceStrings.CHAT_HISTORY) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
@@ -281,7 +281,7 @@ private fun VoicePageScaffold(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text(title) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )

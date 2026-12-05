@@ -222,13 +222,13 @@ Follow the setup instructions for [`local_roborock_server`](https://github.com/P
 
 ```shell
 # macOS / Linux
-./gradlew :composeApp:assembleDebug
+./gradlew :androidApp:assembleDebug
 
 # Windows
-.\gradlew.bat :composeApp:assembleDebug
+.\gradlew.bat :androidApp:assembleDebug
 ```
 
-The APK lands in `composeApp/build/outputs/apk/debug/`. Install it, or run directly from Android Studio.
+The APK lands in `androidApp/build/outputs/apk/debug/`. Install it, or run directly from Android Studio.
 
 **iOS:** open `iosApp/` in Xcode and run (requires macOS — see [Platform status](#platform-status)).
 
@@ -328,10 +328,10 @@ git clone <your-fork-url>
 cd LocalRock
 
 # Android debug build
-./gradlew :composeApp:assembleDebug
+./gradlew :androidApp:assembleDebug
 
 # Run unit tests
-./gradlew :composeApp:testDebugUnitTest
+./gradlew :composeApp:testAndroidHostTest
 ```
 
 `gradle.properties` sets `-Xss64m` on the Gradle daemon to avoid a deep‑recursion `StackOverflowError` in Gradle's free‑list allocator on some machines — keep that flag.
@@ -402,7 +402,7 @@ Contributions are welcome! Please open an issue to discuss substantial changes f
 
 - Keep the app **local‑only** — no code paths that depend on the real Roborock cloud.
 - Follow the existing architecture (single `commonMain` core, `StateFlow` view models, manual DI via `AppContainer`, expect/actual for platform bits).
-- Run `./gradlew :composeApp:testDebugUnitTest` before submitting.
+- Run `./gradlew :composeApp:testAndroidHostTest` before submitting.
 
 ---
 

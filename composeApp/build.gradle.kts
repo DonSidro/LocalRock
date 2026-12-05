@@ -3,17 +3,26 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidApplication)
+    alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {
-    androidTarget {
+    // The app's code, manifest and resources stay here; :androidApp only packages the APK.
+    // Same namespace as before so R and the manifest's relative class names don't move.
+    android {
+        namespace = "com.kodraliu.localrock"
+        compileSdk { version = release(libs.versions.android.compileSdk.get().toInt()) { minorApiLevel = 1 } }
+        minSdk = libs.versions.android.minSdk.get().toInt()
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_11)
         }
+        androidResources {
+            enable = true
+        }
+        withHostTest {}
     }
 
     listOf(
@@ -73,7 +82,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.multiplatformSettings.test)
         }
-        androidUnitTest.dependencies {
+        getByName("androidHostTest").dependencies {
             implementation(libs.robolectric)
         }
     }
@@ -82,33 +91,6 @@ kotlin {
 compose.resources {
     publicResClass = true
     packageOfResClass = "com.kodraliu.localrock.resources"
-}
-
-android {
-    namespace = "com.kodraliu.localrock"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
-
-    defaultConfig {
-        applicationId = "com.kodraliu.localrock"
-        minSdk = libs.versions.android.minSdk.get().toInt()
-        targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 11
-        versionName = "1.5.0"
-    }
-    packaging {
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        }
-    }
-    buildTypes {
-        getByName("release") {
-            isMinifyEnabled = false
-        }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
 }
 
 val generateTestFixtures = tasks.register("generateTestFixtures") {
@@ -159,8 +141,4 @@ val generateTestFixtures = tasks.register("generateTestFixtures") {
 
 kotlin.sourceSets.commonTest.configure {
     kotlin.srcDir(generateTestFixtures)
-}
-
-dependencies {
-    debugImplementation(libs.compose.uiTooling)
 }

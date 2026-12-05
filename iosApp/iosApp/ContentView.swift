@@ -9,11 +9,12 @@ struct ComposeView: UIViewControllerRepresentable {
         //  - WebRTC.framework peer factory for the camera live view (pass nil to disable it)
         //  - NetworkExtension/Network.framework session factory for Wi-Fi vacuum pairing
         //    (pass nil to hide the "add vacuum" flow)
-        MainViewControllerKt.MainViewController(
+        // Wrapped so the shared UI learns where iPhone Duo's fold is (see DuoHostController).
+        DuoHostController(content: MainViewControllerKt.MainViewController(
             mqttTransport: CocoaMqttTransport(),
             rtcPeerFactory: WebRtcNativeFactory(),
             pairingFactory: VacuumPairingFactory()
-        )
+        ))
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}

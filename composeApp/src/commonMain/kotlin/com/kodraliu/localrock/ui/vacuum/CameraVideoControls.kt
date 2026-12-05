@@ -1,5 +1,11 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.isVerticalFold
+import com.kodraliu.localrock.ui.adaptive.foldInWindowPx
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -155,7 +161,10 @@ internal fun CameraVideoControls(
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
+    // iPhone Duo laptop pose: the video ends at the fold and the controls start below it.
+    val fold = foldInWindowPx()?.takeIf { !it.isVerticalFold }
+    var originY by remember { mutableStateOf<Float?>(null) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { originY = it.positionInWindow().y }.pointerInput(Unit) {
         // Observe interaction without consuming map gestures or hold-to-drive pointer events.
         awaitPointerEventScope {
             while (true) {
@@ -167,7 +176,13 @@ internal fun CameraVideoControls(
         val landscape = maxWidth > maxHeight
         val wide = expanded && landscape
         val overlayInsets = if (expanded) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0)
-        val portraitVideoHeight = maxHeight * .43f
+        val foldSpan = with(LocalDensity.current) {
+            val y = originY
+            if (fold == null || y == null) null
+            else ((fold.top - y).toDp() to (fold.bottom - y).toDp())
+                .takeIf { (top, bottom) -> top > maxHeight * .2f && bottom < maxHeight * .8f }
+        }
+        val portraitVideoHeight = foldSpan?.first ?: (maxHeight * .43f)
         val videoModifier = if (expanded || !controlsAllowed) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(portraitVideoHeight)
         // Keep one native renderer composition site through expansion, rotation and map changes.
         Box(videoModifier.background(Color.Black).clipToBounds()) {
@@ -255,7 +270,7 @@ internal fun CameraVideoControls(
                     .padding(bottom=64.dp).fillMaxWidth().background(Color.Black.copy(alpha=.6f)).padding(16.dp),color=Color.White)
         } else {
             Column(Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(portraitVideoHeight))
+                Spacer(Modifier.height(foldSpan?.second ?: portraitVideoHeight))
                 Row(Modifier.fillMaxWidth().background(Color(0xff242424)).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
                     TextButton(onClick={motion.release();steering=!steering}) { Text(if(steering) "Map" else "Controls",color=Color.White) }
                     Spacer(Modifier.weight(1f))
@@ -320,7 +335,7 @@ internal fun CameraVideoControls(
             Button(onClick={},enabled=false,modifier=Modifier.fillMaxWidth()) {Text("Deactivate Remote Viewing")}
             Text("Activate remote viewing in the official Roborock app while connected to Roborock's servers, before switching to the local server. Activation controls are unavailable in LocalRock.")
         }},
-        confirmButton={TextButton(onClick={settings=false}){Text("Done")}},
+        confirmButton={TextButton(onClick={settings=false}){Text("Done")}}, modifier = Modifier.awayFromFold()
     )
 }
 

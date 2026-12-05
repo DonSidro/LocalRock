@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.ui.onboarding
 
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import com.kodraliu.localrock.ui.exceptBottom
 import com.kodraliu.localrock.ui.adaptive.CenteredContent
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +30,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,7 +64,7 @@ fun ServerSetupScreen(onDone: () -> Unit, onBack: (() -> Unit)? = null) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text(if (savedUrl.isNullOrBlank()) "Connect" else "Server") },
                 navigationIcon = {
                     if (onBack != null) {
