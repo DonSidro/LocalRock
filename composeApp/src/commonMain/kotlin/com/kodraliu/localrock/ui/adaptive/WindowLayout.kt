@@ -8,40 +8,73 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 
+enum class LayoutMode {
+    /** A phone held upright: one pane, bars at the top. */
+    Compact,
+    /** Compact width on a short window (iPhone Duo's outer display, phones in landscape): bars go in a side rail. */
+    CompactShort,
+    /** Room for two panes side by side. */
+    TwoPane,
+    /** Two-pane-sized and bent along a horizontal fold (laptop pose): watch on top, controls below. */
+    Tabletop,
+}
+
 /**
- * @param twoPane a screen may show two panes side by side.
- * @param sideBars top and bottom bar buttons go in a vertical column at the side (iPhone Duo).
- * @param splitView the device list stays on screen beside the rest of the app (iOS, regular width).
+ * Where a hinge is, in dp from the window's top-left. [folded] is true while the device is partly
+ * folded; a flat device may still report its hinge, so panes can meet there.
+ */
+data class FoldBounds(val left: Float, val top: Float, val right: Float, val bottom: Float, val folded: Boolean) {
+    val isHorizontal: Boolean get() = right - left > bottom - top
+}
+
+/**
+ * @param foldBoundsDp the hinge in this window, or null when there is none.
+ * @param halfSplit two panes split exactly in half (at the hinge when there is one), as on iPhone Duo's inner display.
  */
 data class WindowLayout(
-    val twoPane: Boolean,
-    val sideBars: Boolean = false,
-    val splitView: Boolean = false,
-)
+    val mode: LayoutMode,
+    val foldBoundsDp: FoldBounds? = null,
+    val halfSplit: Boolean = false,
+) {
+    val twoPane: Boolean get() = mode == LayoutMode.TwoPane || mode == LayoutMode.Tabletop
+
+    /**
+     * Toolbars go in a vertical rail at the side, so content keeps the height: on short windows, and
+     * on a foldable's inner display (split at the hinge), as on its outer one. iPads and tablets keep top bars.
+     */
+    val sideBars: Boolean get() = mode == LayoutMode.CompactShort || (mode == LayoutMode.TwoPane && halfSplit)
+}
 
 private const val TWO_PANE_MIN_WIDTH_DP = 600f
 private const val TWO_PANE_MIN_HEIGHT_DP = 500f
 
-fun windowLayoutFor(widthDp: Float, heightDp: Float): WindowLayout =
-    WindowLayout(twoPane = widthDp >= TWO_PANE_MIN_WIDTH_DP && heightDp >= TWO_PANE_MIN_HEIGHT_DP)
+// Height ÷ width below this is short: iPhone Duo's outer display is 1.46, phones in landscape under 1,
+// upright phones 1.78 and more.
+private const val SHORT_MAX_ASPECT = 1.6f
 
-/**
- * iOS follows Apple's size classes rather than a breakpoint. On iPhone Duo, bar buttons move to a
- * side column everywhere except the inner display held in portrait, which keeps horizontal bars.
- */
-fun iosWindowLayout(
-    regularWidth: Boolean,
-    regularHeight: Boolean,
-    iPhoneDuo: Boolean,
-    widthDp: Float,
-    heightDp: Float,
-): WindowLayout {
-    val regular = regularWidth && regularHeight
-    return WindowLayout(
-        twoPane = regular,
-        sideBars = iPhoneDuo && !(regular && heightDp >= widthDp),
-        splitView = regular && iPhoneDuo,
-    )
+// A two-pane window whose short side is under this is Duo-sized (inner display 669 dp; iPad mini 744 dp).
+private const val HALF_SPLIT_MAX_SHORT_SIDE_DP = 720f
+
+/** The dp fallback used where size classes are not available (Android). */
+fun windowLayoutFor(widthDp: Float, heightDp: Float, fold: FoldBounds? = null): WindowLayout =
+    layoutFor(widthDp >= TWO_PANE_MIN_WIDTH_DP && heightDp >= TWO_PANE_MIN_HEIGHT_DP, widthDp, heightDp, fold)
+
+/** iOS follows Apple's size classes: regular both ways is two panes. */
+fun iosWindowLayout(regularWidth: Boolean, regularHeight: Boolean, widthDp: Float, heightDp: Float, fold: FoldBounds?): WindowLayout {
+    val layout = layoutFor(regularWidth && regularHeight, widthDp, heightDp, fold)
+    val duoSized = minOf(widthDp, heightDp) < HALF_SPLIT_MAX_SHORT_SIDE_DP
+    return if (layout.mode == LayoutMode.TwoPane && duoSized) layout.copy(halfSplit = true) else layout
+}
+
+private fun layoutFor(twoPaneSized: Boolean, widthDp: Float, heightDp: Float, fold: FoldBounds?): WindowLayout {
+    val mode = when {
+        twoPaneSized && fold != null && fold.folded && fold.isHorizontal -> LayoutMode.Tabletop
+        twoPaneSized -> LayoutMode.TwoPane
+        heightDp < widthDp * SHORT_MAX_ASPECT -> LayoutMode.CompactShort
+        else -> LayoutMode.Compact
+    }
+    val verticalHinge = mode == LayoutMode.TwoPane && fold != null && !fold.isHorizontal
+    return WindowLayout(mode, fold, halfSplit = verticalHinge)
 }
 
 /** The platform's own layout, or null to use [windowLayoutFor]. */
@@ -49,7 +82,7 @@ fun iosWindowLayout(
 internal expect fun platformWindowLayout(widthDp: Float, heightDp: Float): WindowLayout?
 
 val LocalWindowLayout: ProvidableCompositionLocal<WindowLayout> =
-    compositionLocalOf { WindowLayout(twoPane = false) }
+    compositionLocalOf { WindowLayout(LayoutMode.Compact) }
 
 @Composable
 fun ProvideWindowLayout(content: @Composable () -> Unit) {

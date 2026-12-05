@@ -42,4 +42,21 @@ class FoldTest {
         assertEquals(IntOffset(0, 400), offsetAwayFromFold(laptop, 2100, 1500, 400, 300))
         assertEquals(IntOffset(0, 150), offsetAwayFromFold(laptop, 2100, 1500, 400, 1200))
     }
+
+    @Test
+    fun laptop_pose_halves_meet_at_the_fold_and_split_evenly_without_one() {
+        assertEquals(500 to 500, splitAtFold(1000, null, null, 0f))
+        // Layout from y=100, fold from 520 to 560 in the window: top ends at 420, bottom starts at 460.
+        assertEquals(420 to 460, splitAtFold(1000, 520f, 560f, 100f))
+        assertEquals(500 to 500, splitAtFold(1000, 50f, 90f, 100f)) // fold above the layout
+    }
+
+    @Test
+    fun the_rail_starts_below_what_covers_the_top_of_its_edge() {
+        // iPhone Duo outer display: vertical status bar 382..466 x 0..174, camera inside it.
+        val covers = listOf(Rect(382f, 0f, 466f, 174f), Rect(400f, 29f, 437f, 66f))
+        assertEquals(174f, occludedBelow(covers, 382f, 466f, 0f))
+        assertEquals(0f, occludedBelow(covers, 0f, 300f, 0f)) // nothing over the other edge
+        assertEquals(124f, occludedBelow(covers, 382f, 466f, 50f)) // rail starting lower down
+    }
 }

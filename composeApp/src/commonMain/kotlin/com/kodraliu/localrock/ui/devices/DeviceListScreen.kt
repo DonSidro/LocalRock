@@ -71,7 +71,6 @@ fun DeviceListScreen(
     onDeviceClick: (Device) -> Unit,
     onAddVacuum: () -> Unit,
     onPairDevice: (String) -> Unit = {},
-    selectedDuid: String? = null,
 ) {
     val devices by viewModel.devices.collectAsState()
     val unpaired by viewModel.unpaired.collectAsState()
@@ -165,7 +164,6 @@ fun DeviceListScreen(
                                 model = productDisplayName(products[device.duid]).orEmpty(),
                                 reachability = reachability[device.duid],
                                 unpaired = device.duid in unpaired && vacuumPairingSupported,
-                                selected = device.duid == selectedDuid,
                                 onClick = { if (device.duid in unpaired && vacuumPairingSupported) onPairDevice(device.duid) else onDeviceClick(device) },
                             )
                         }
@@ -265,7 +263,7 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun DeviceCard(device: Device, model: String, reachability: Reachability?, unpaired: Boolean, selected: Boolean = false, onClick: () -> Unit) {
+private fun DeviceCard(device: Device, model: String, reachability: Reachability?, unpaired: Boolean, onClick: () -> Unit) {
     // Without a local key there is nothing to talk to, so say that instead of silently ignoring taps.
     val notPaired = device.localKey == null
     // The robot's own answer wins; the server's flag is only used when the robot could not be asked.
@@ -293,9 +291,8 @@ private fun DeviceCard(device: Device, model: String, reachability: Reachability
         enabled = !notPaired || unpaired,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        // Selected: the robot open beside the list in split view.
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier.padding(16.dp),

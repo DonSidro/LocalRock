@@ -68,6 +68,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.window)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.paho.mqttv3)
             // Pre-built libwebrtc for the camera live view (shared/webrtc actuals)

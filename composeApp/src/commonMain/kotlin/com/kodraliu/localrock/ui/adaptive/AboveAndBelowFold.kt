@@ -58,3 +58,42 @@ internal fun foldBands(height: Int, bottomHeight: Int, foldTopInWindow: Float?, 
     if (foldTop <= 0 || foldBottom + bottomHeight > height) return flat
     return foldTop to max(foldBottom, height - bottomHeight)
 }
+
+/**
+ * [top] and [bottom] meeting at a horizontal fold (laptop pose), so nothing sits on the hinge: [top]
+ * ends where the fold starts and [bottom] fills from where it ends. Without a fold across this layout
+ * the two halves split it evenly. Needs a bounded height.
+ */
+@Composable
+fun SplitAtFold(
+    top: @Composable () -> Unit,
+    bottom: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fold = foldInWindowPx()?.takeIf { !it.isVerticalFold }
+    var originY by remember { mutableStateOf<Float?>(null) }
+    Layout(
+        contents = listOf(top, bottom),
+        modifier = modifier.onGloballyPositioned { originY = it.positionInWindow().y },
+    ) { (topMeasurables, bottomMeasurables), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val (topHeight, bottomY) = splitAtFold(height, fold?.top, fold?.bottom, originY)
+        val topPlaceables = topMeasurables.map { it.measure(Constraints.fixed(width, topHeight)) }
+        val bottomPlaceables = bottomMeasurables.map { it.measure(Constraints.fixed(width, height - bottomY)) }
+        layout(width, height) {
+            topPlaceables.forEach { it.place(0, 0) }
+            bottomPlaceables.forEach { it.place(0, bottomY) }
+        }
+    }
+}
+
+/** The top half's height and where the bottom half starts, in pixels of a layout [height] tall whose top is at [originY] in the window. */
+internal fun splitAtFold(height: Int, foldTopInWindow: Float?, foldBottomInWindow: Float?, originY: Float?): Pair<Int, Int> {
+    val even = height / 2 to height / 2
+    if (foldTopInWindow == null || foldBottomInWindow == null || originY == null) return even
+    val foldTop = (foldTopInWindow - originY).toInt()
+    val foldBottom = ceil(foldBottomInWindow - originY).toInt()
+    if (foldTop <= 0 || foldBottom >= height) return even
+    return foldTop to foldBottom
+}

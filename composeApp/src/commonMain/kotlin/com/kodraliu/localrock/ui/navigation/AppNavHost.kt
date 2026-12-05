@@ -1,19 +1,6 @@
 package com.kodraliu.localrock.ui.navigation
 
-import com.kodraliu.localrock.ui.adaptive.isVerticalFold
-import com.kodraliu.localrock.ui.adaptive.foldInWindowPx
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,19 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.ui.LocalAppContainer
-import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
-import com.kodraliu.localrock.ui.adaptive.SideBarFrame
 import com.kodraliu.localrock.shared.model.Device
 import com.kodraliu.localrock.ui.devices.DeviceListScreen
 import com.kodraliu.localrock.ui.devices.DeviceListViewModel
@@ -123,41 +105,7 @@ fun AppNavHost() {
         navController.navigate(VacuumGraph(device.duid))
     }
 
-    // Split view (iPhone Duo inner display): the device list stays on the left once the app is past
-    // its first screens, and everything else opens on the right, half and half as Apple splits it.
-    // Each pane is too narrow for two panes of its own.
-    val layout = LocalWindowLayout.current
-    val currentEntry by navController.currentBackStackEntryAsState()
-    val listEntry = currentEntry?.let { runCatching { navController.getBackStackEntry<DeviceList>() }.getOrNull() }
-    val split = layout.splitView && listEntry != null
-    val paneLayout = if (split) layout.copy(twoPane = false) else layout
-    val openDuid = currentEntry?.let { runCatching { navController.getBackStackEntry<VacuumGraph>().toRoute<VacuumGraph>().duid }.getOrNull() }
-    // Book pose: the panes meet at the fold instead of at the middle, so nothing sits on the hinge.
-    val density = LocalDensity.current
-    val bookFold = foldInWindowPx()?.takeIf { it.isVerticalFold }
-
-    Row(Modifier.fillMaxSize()) {
-    if (split && listEntry != null) CompositionLocalProvider(LocalWindowLayout provides paneLayout) {
-        val listWidth = if (bookFold != null) Modifier.width(with(density) { bookFold.left.toDp() }) else Modifier.weight(1f)
-        SideBarFrame(onStart = true, modifier = listWidth.fillMaxHeight()) {
-            DeviceListScreen(
-                viewModel = viewModel(listEntry) { DeviceListViewModel(container) },
-                onSettings = { navController.navigate(AppSettings) },
-                // Replaces the robot on the right rather than stacking robots.
-                onDeviceClick = { device ->
-                    container.appSettings.setLastOpenedDuid(device.duid)
-                    launchedIntoRobot = true
-                    navController.navigate(VacuumGraph(device.duid)) { popUpTo<DeviceList>() }
-                },
-                onAddVacuum = { navController.navigate(AddVacuum()) },
-                onPairDevice = { duid -> navController.navigate(AddVacuum(duid)) },
-                selectedDuid = openDuid,
-            )
-        }
-        if (bookFold != null) Spacer(Modifier.width(with(density) { bookFold.width.toDp() })) else VerticalDivider()
-    }
-    CompositionLocalProvider(LocalWindowLayout provides paneLayout) {
-    NavHost(navController = navController, startDestination = Splash, modifier = Modifier.weight(1f).fillMaxHeight()) {
+    NavHost(navController = navController, startDestination = Splash) {
 
         composable<Splash> {
             SplashScreen(onTimeout = { splashDone = true })
@@ -185,20 +133,14 @@ fun AppNavHost() {
         }
 
         composable<DeviceList> {
-            if (split) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Choose a vacuum", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                val viewModel: DeviceListViewModel = viewModel { DeviceListViewModel(container) }
-                DeviceListScreen(
-                    viewModel = viewModel,
-                    onSettings = { navController.navigate(AppSettings) },
-                    onDeviceClick = openDevice,
-                    onAddVacuum = { navController.navigate(AddVacuum()) },
-                    onPairDevice = { duid -> navController.navigate(AddVacuum(duid)) },
-                )
-            }
+            val viewModel: DeviceListViewModel = viewModel { DeviceListViewModel(container) }
+            DeviceListScreen(
+                viewModel = viewModel,
+                onSettings = { navController.navigate(AppSettings) },
+                onDeviceClick = openDevice,
+                onAddVacuum = { navController.navigate(AddVacuum()) },
+                onPairDevice = { duid -> navController.navigate(AddVacuum(duid)) },
+            )
             // Once after an update, over the first screen that is really the app.
             val release = whatsNewFor(APP_VERSION)
             if (release != null && shouldShowWhatsNew(introSeen, lastSeenVersion, APP_VERSION)) {
@@ -317,8 +259,6 @@ fun AppNavHost() {
                 )
             }
         }
-    }
-    }
     }
 }
 

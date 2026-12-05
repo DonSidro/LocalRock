@@ -1,10 +1,10 @@
 import UIKit
 import ComposeApp
 
-/// Hosts the Compose UI and tells it where iPhone Duo's fold is while the phone is partly folded,
-/// using iOS 27.1's reserved regions. Compose Multiplatform has no API for this yet, so the shared
-/// code reads it from `ReservedAreas` (book pose: panes meet at the fold; laptop pose: controls
-/// move below it; dialogs move off it).
+/// Hosts the Compose UI and tells it what iOS 27.1 reports about iPhone Duo that Compose Multiplatform
+/// does not expose yet: the hinge (panes meet there; laptop pose puts controls below it), what covers
+/// the window (the side rail starts below the outer camera and vertical status bar) and the edge
+/// the system's vertical bar is on. The shared code reads it all from `ReservedAreas`.
 final class DuoHostController: UIViewController {
     private let content: UIViewController
     private var poll: Timer?
@@ -55,22 +55,25 @@ final class DuoHostController: UIViewController {
     override var childForHomeIndicatorAutoHidden: UIViewController? { content }
     override var childForScreenEdgesDeferringSystemGestures: UIViewController? { content }
 
-    /// The active division region is the hinge; its frame already includes the margin to keep from it.
-    /// Frames are in the Compose view's points, which are the shared code's dp.
+    /// Frames are in the Compose view's points, which are the shared code's dp, and already include
+    /// the margin to keep from them. The hinge is published flat too (inactive), so panes can meet there.
     private func publishFold() {
         let areas = ReservedAreas.shared
-        if #available(iOS 27.1, *) {
-            if let fold = content.view.reservedRegions(kind: .division).first(where: { $0.isActive }) {
-                let frame = fold.frame
-                areas.setFold(
-                    x: Double(frame.minX),
-                    y: Double(frame.minY),
-                    width: Double(frame.width),
-                    height: Double(frame.height)
-                )
-                return
-            }
+        guard #available(iOS 27.1, *) else {
+            areas.clearHinge()
+            return
         }
-        areas.clearFold()
+        let view = content.view!
+        let hinges = view.reservedRegions(kind: .division, options: .includeInactive)
+        if let hinge = hinges.first(where: { $0.isActive }) ?? hinges.first {
+            let f = hinge.frame
+            areas.setHinge(x: f.minX, y: f.minY, width: f.width, height: f.height, folded: hinge.isActive)
+        } else {
+            areas.clearHinge()
+        }
+        areas.setOcclusions(frames: view.reservedRegions(kind: .occlusion).filter { $0.isActive }.map {
+            ReservedFrame(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height)
+        })
+        areas.setBarAtStart(atStart: traitCollection.verticalBarEdge == .leading)
     }
 }

@@ -2,55 +2,74 @@ package com.kodraliu.localrock.ui.adaptive
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class WindowLayoutTest {
 
+    private val bookHinge = FoldBounds(320f, 0f, 350f, 951f, folded = true)
+    private val laptopHinge = FoldBounds(0f, 320f, 951f, 350f, folded = true)
+    private val flatHinge = FoldBounds(320f, 0f, 350f, 951f, folded = false)
+
     @Test
     fun two_pane_starts_at_600_dp_wide_and_500_dp_tall() {
-        assertEquals(WindowLayout(false), windowLayoutFor(599.9f, 900f))
-        assertEquals(WindowLayout(true), windowLayoutFor(600f, 900f))
-        assertEquals(WindowLayout(false), windowLayoutFor(700f, 499.9f))
-        assertEquals(WindowLayout(true), windowLayoutFor(700f, 500f))
+        assertEquals(LayoutMode.Compact, windowLayoutFor(599.9f, 1000f).mode)
+        assertEquals(LayoutMode.TwoPane, windowLayoutFor(600f, 900f).mode)
+        assertEquals(LayoutMode.CompactShort, windowLayoutFor(700f, 499.9f).mode)
+        assertEquals(LayoutMode.TwoPane, windowLayoutFor(700f, 500f).mode)
     }
 
     @Test
-    fun duo_form_factors_classify_by_window_size() {
-        assertEquals(WindowLayout(false), windowLayoutFor(466f, 678f)) // Duo outer portrait
-        assertEquals(WindowLayout(false), windowLayoutFor(678f, 466f)) // Duo outer landscape
-        assertEquals(WindowLayout(true), windowLayoutFor(669f, 951f)) // Duo inner portrait
-        assertEquals(WindowLayout(true), windowLayoutFor(951f, 669f)) // Duo inner landscape
+    fun short_windows_follow_the_aspect_ratio_not_the_device() {
+        assertEquals(LayoutMode.CompactShort, windowLayoutFor(466f, 678f).mode) // Duo outer display, 1.46
+        assertEquals(LayoutMode.CompactShort, windowLayoutFor(932f, 430f).mode) // phone in landscape
+        assertEquals(LayoutMode.Compact, windowLayoutFor(393f, 852f).mode) // phone upright, 2.17
+        assertEquals(LayoutMode.Compact, windowLayoutFor(320f, 1024f).mode) // iPad Split View narrow pane
+        assertTrue(windowLayoutFor(466f, 678f).sideBars)
+        assertFalse(windowLayoutFor(393f, 852f).sideBars)
     }
 
     @Test
-    fun iphone_ipad_and_split_view_classify_by_window_size() {
-        assertEquals(WindowLayout(false), windowLayoutFor(932f, 430f)) // iPhone landscape
-        assertEquals(WindowLayout(true), windowLayoutFor(834f, 1194f)) // iPad 11" portrait
-        assertEquals(WindowLayout(false), windowLayoutFor(320f, 1024f)) // iPad Split View narrow pane
-    }
-
-    // Size classes as Apple documents them for iPhone Duo: outer display like any iPhone,
-    // inner display regular both ways.
-    @Test
-    fun duo_outer_display_puts_bars_at_the_side() {
-        val portrait = iosWindowLayout(regularWidth = false, regularHeight = true, iPhoneDuo = true, widthDp = 466f, heightDp = 678f)
-        val landscape = iosWindowLayout(regularWidth = false, regularHeight = false, iPhoneDuo = true, widthDp = 678f, heightDp = 466f)
-        assertEquals(WindowLayout(twoPane = false, sideBars = true, splitView = false), portrait)
-        assertEquals(WindowLayout(twoPane = false, sideBars = true, splitView = false), landscape)
+    fun ios_uses_size_classes_for_two_panes() {
+        // Pro Max landscape is regular width but compact height: one pane, with the side rail.
+        assertEquals(LayoutMode.CompactShort, iosWindowLayout(true, false, 932f, 430f, null).mode)
+        assertEquals(LayoutMode.Compact, iosWindowLayout(false, true, 393f, 852f, null).mode)
+        assertEquals(LayoutMode.TwoPane, iosWindowLayout(true, true, 1194f, 834f, null).mode)
     }
 
     @Test
-    fun duo_inner_display_splits_and_keeps_horizontal_bars_only_in_portrait() {
-        val portrait = iosWindowLayout(regularWidth = true, regularHeight = true, iPhoneDuo = true, widthDp = 669f, heightDp = 951f)
-        val landscape = iosWindowLayout(regularWidth = true, regularHeight = true, iPhoneDuo = true, widthDp = 951f, heightDp = 669f)
-        assertEquals(WindowLayout(twoPane = true, sideBars = false, splitView = true), portrait)
-        assertEquals(WindowLayout(twoPane = true, sideBars = true, splitView = true), landscape)
+    fun duo_inner_display_splits_in_half_but_ipads_keep_their_side_pane() {
+        assertTrue(iosWindowLayout(true, true, 669f, 951f, null).halfSplit) // Duo inner, no hinge reported
+        assertTrue(iosWindowLayout(true, true, 951f, 669f, flatHinge).halfSplit) // flat, hinge reported
+        assertFalse(iosWindowLayout(true, true, 744f, 1133f, null).halfSplit) // iPad mini
+        assertFalse(iosWindowLayout(true, true, 1194f, 834f, null).halfSplit) // iPad 11"
     }
 
     @Test
-    fun other_iphones_and_ipads_never_get_side_bars_or_the_split() {
-        // Pro Max landscape is regular width but compact height: still one pane, as before.
-        assertEquals(WindowLayout(false), iosWindowLayout(regularWidth = true, regularHeight = false, iPhoneDuo = false, widthDp = 932f, heightDp = 430f))
-        assertEquals(WindowLayout(false), iosWindowLayout(regularWidth = false, regularHeight = true, iPhoneDuo = false, widthDp = 393f, heightDp = 852f))
-        assertEquals(WindowLayout(true), iosWindowLayout(regularWidth = true, regularHeight = true, iPhoneDuo = false, widthDp = 1194f, heightDp = 834f))
+    fun foldables_keep_the_side_rail_unfolded_but_ipads_and_laptop_pose_do_not() {
+        assertTrue(iosWindowLayout(true, true, 669f, 951f, null).sideBars) // Duo inner
+        assertTrue(windowLayoutFor(669f, 951f, bookHinge).sideBars) // book pose
+        assertFalse(iosWindowLayout(true, true, 744f, 1133f, null).sideBars) // iPad mini
+        assertFalse(windowLayoutFor(1280f, 800f).sideBars) // Android tablet
+        assertFalse(windowLayoutFor(951f, 669f, laptopHinge).sideBars) // laptop pose has its own controls
+    }
+
+    @Test
+    fun a_horizontal_fold_while_bent_is_tabletop_and_a_vertical_one_splits_at_the_hinge() {
+        assertEquals(LayoutMode.Tabletop, windowLayoutFor(951f, 669f, laptopHinge).mode)
+        assertTrue(windowLayoutFor(951f, 669f, laptopHinge).twoPane)
+        val book = windowLayoutFor(669f, 951f, bookHinge)
+        assertEquals(LayoutMode.TwoPane, book.mode)
+        assertTrue(book.halfSplit)
+        // A flat horizontal hinge is not laptop pose.
+        assertEquals(LayoutMode.TwoPane, windowLayoutFor(951f, 669f, laptopHinge.copy(folded = false)).mode)
+        // A fold on a window too small for two panes changes nothing.
+        assertEquals(LayoutMode.CompactShort, windowLayoutFor(466f, 400f, laptopHinge).mode)
+    }
+
+    @Test
+    fun android_foldables_and_tablets_keep_todays_side_pane_while_flat() {
+        assertFalse(windowLayoutFor(673f, 841f).halfSplit) // a flat Android foldable reports no fold
+        assertFalse(windowLayoutFor(1280f, 800f).halfSplit)
     }
 }

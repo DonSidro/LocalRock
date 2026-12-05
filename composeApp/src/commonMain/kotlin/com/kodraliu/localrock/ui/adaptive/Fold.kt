@@ -7,8 +7,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,30 +14,66 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Where a folding screen's hinge is while the device is partly folded, in points (dp) from the
- * window's top-left, margins included. Null while flat or closed, and always on Android.
- * The iOS host (`DuoHostController.swift`) feeds it from iOS 27.1's reserved regions.
+ * What the iOS host (`DuoHostController.swift`) learns from UIKit that Compose Multiplatform does not
+ * expose yet: iPhone Duo's hinge (iOS 27.1 division regions), what covers the window (occlusion
+ * regions: the outer camera and the vertical status bar) and which edge holds the vertical bar.
+ * All in points (dp) from the window's top-left. Android reports its fold through WindowManager instead.
  */
 object ReservedAreas {
-    private val _fold = MutableStateFlow<Rect?>(null)
-    val fold: StateFlow<Rect?> = _fold.asStateFlow()
+    private val _hinge = MutableStateFlow<FoldBounds?>(null)
+    val hinge: StateFlow<FoldBounds?> = _hinge.asStateFlow()
 
-    fun setFold(x: Double, y: Double, width: Double, height: Double) {
-        _fold.value = Rect(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
+    private val _occlusions = MutableStateFlow<List<Rect>>(emptyList())
+    val occlusions: StateFlow<List<Rect>> = _occlusions.asStateFlow()
+
+    private val _barAtStart = MutableStateFlow(false)
+    val barAtStart: StateFlow<Boolean> = _barAtStart.asStateFlow()
+
+    fun setHinge(x: Double, y: Double, width: Double, height: Double, folded: Boolean) {
+        _hinge.value = FoldBounds(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat(), folded)
     }
 
-    fun clearFold() {
-        _fold.value = null
+    fun clearHinge() {
+        _hinge.value = null
+    }
+
+    fun setOcclusions(frames: List<ReservedFrame>) {
+        _occlusions.value = frames.map { Rect(it.x.toFloat(), it.y.toFloat(), (it.x + it.width).toFloat(), (it.y + it.height).toFloat()) }
+    }
+
+    fun setBarAtStart(atStart: Boolean) {
+        _barAtStart.value = atStart
     }
 }
 
-/** The fold in pixels of the window, or null when there is none. */
+/** A rect handed over from Swift, which cannot build Compose's own Rect. */
+class ReservedFrame(val x: Double, val y: Double, val width: Double, val height: Double)
+
+/** The fold in pixels of the window while the device is partly folded, or null. */
 @Composable
 fun foldInWindowPx(): Rect? {
-    val fold by ReservedAreas.fold.collectAsState()
+    val fold = LocalWindowLayout.current.foldBoundsDp?.takeIf { it.folded } ?: return null
     val density = LocalDensity.current.density
-    return fold?.let { Rect(it.left * density, it.top * density, it.right * density, it.bottom * density) }
+    return Rect(fold.left * density, fold.top * density, fold.right * density, fold.bottom * density)
 }
+
+/** The hinge in pixels of the window, flat or folded, or null. */
+@Composable
+fun hingeInWindowPx(): Rect? {
+    val fold = LocalWindowLayout.current.foldBoundsDp ?: return null
+    val density = LocalDensity.current.density
+    return Rect(fold.left * density, fold.top * density, fold.right * density, fold.bottom * density)
+}
+
+/**
+ * How far down from [topInWindow] the window is covered, in pixels, across the horizontal span
+ * [leftInWindow]..[rightInWindow]: what sits over a side rail at the top (camera, vertical status bar).
+ */
+internal fun occludedBelow(occlusions: List<Rect>, leftInWindow: Float, rightInWindow: Float, topInWindow: Float): Float =
+    occlusions
+        .filter { it.right > leftInWindow && it.left < rightInWindow && it.top <= topInWindow + 1f }
+        .maxOfOrNull { it.bottom - topInWindow }
+        ?.coerceAtLeast(0f) ?: 0f
 
 /** Book pose: the hinge runs top to bottom, splitting left from right. */
 val Rect.isVerticalFold: Boolean get() = height > width
