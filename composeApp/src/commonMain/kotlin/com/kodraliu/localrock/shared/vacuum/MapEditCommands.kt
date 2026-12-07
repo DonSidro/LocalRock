@@ -212,6 +212,9 @@ fun mapSwitchedBlocker(editedMapIndex: Int?, mapIndex: Int?): String? =
 internal const val MAP_SWITCHED_MESSAGE =
     "The robot loaded another map while you were editing, so these changes can't be saved. Reopen the editor and try again."
 
+internal const val MAP_LOADING_MESSAGE =
+    "The robot is still loading this map after the switch. Map editing opens again in about a minute."
+
 fun restrictionVertexCount(walls: Int, zones: Int): Int = walls * 2 + zones * 4
 
 private fun coord(v: Int): JsonPrimitive {

@@ -186,6 +186,10 @@ class VacuumRepository(
     private var dpsJob: Job? = null
     private var mapPollJob: Job? = null
     private var floorSwitchRefreshJob: Job? = null
+    private val _floorSwitchLoading = MutableStateFlow(false)
+    /** True after a map switch while the robot may still be sending the previous map (#54). */
+    val floorSwitchLoading: StateFlow<Boolean> = _floorSwitchLoading
+    private var floorSwitchGeneration = 0
 
     suspend fun attach() {
         check(pollJob == null) { "Already attached" }
@@ -283,6 +287,8 @@ class VacuumRepository(
         dpsJob?.cancel(); dpsJob = null
         mapPollJob?.cancel(); mapPollJob = null
         floorSwitchRefreshJob?.cancel(); floorSwitchRefreshJob = null
+        floorSwitchGeneration++
+        _floorSwitchLoading.value = false
         scope.launch { session.close() }
     }
 
@@ -601,10 +607,16 @@ class VacuumRepository(
     val unsupportedMapEdits: StateFlow<Set<ZoneKind>> = _unsupportedMapEdits
 
     /** Why the map can't be edited right now, or null when it can. */
-    fun editBlockedReason(map: ParsedMap? = _parsedMap.value, state: Int? = _status.value.state): String? = when {
+    fun editBlockedReason(
+        map: ParsedMap? = _parsedMap.value,
+        state: Int? = _status.value.state,
+        floorSwitchLoading: Boolean = _floorSwitchLoading.value,
+    ): String? = when {
         demo -> "Map editing is not available in demo mode"
         state in ACTIVE_STATES -> "The robot is busy. Dock it or let it finish before editing the map."
         map == null -> "The map has not loaded yet"
+        // The map on screen can still be the previous floor's, so edits could land on the wrong map.
+        floorSwitchLoading -> MAP_LOADING_MESSAGE
         map.format != MapFormat.LEGACY -> "Map editing is not supported for this robot's map format yet"
         else -> null
     }
@@ -1344,10 +1356,19 @@ class VacuumRepository(
         // A Saros 20 took up to a minute to load the other map and kept sending the old one until
         // then, which showed under the new map's name (#54). Ask again often until it has caught up.
         floorSwitchRefreshJob?.cancel()
+        // shortcut: map editing waits out the whole refresh window (about 1.5 min), since the old and
+        // new map can't be told apart; end it early once the map says which floor it is.
+        _floorSwitchLoading.value = true
+        val generation = ++floorSwitchGeneration
         floorSwitchRefreshJob = scope.launch {
-            repeat(FLOOR_SWITCH_MAP_REFRESHES) {
-                delay(MAP_FAST_POLL_MS)
-                runCatching { fetchMap() }
+            try {
+                repeat(FLOOR_SWITCH_MAP_REFRESHES) {
+                    delay(MAP_FAST_POLL_MS)
+                    runCatching { fetchMap() }
+                }
+            } finally {
+                // A newer switch owns the flag; a cancelled older job must not clear it.
+                if (generation == floorSwitchGeneration) _floorSwitchLoading.value = false
             }
         }
     }

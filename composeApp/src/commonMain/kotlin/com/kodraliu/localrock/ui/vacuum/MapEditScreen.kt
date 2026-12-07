@@ -221,6 +221,7 @@ fun MapEditScreen(
     val status by repository.status.collectAsState()
     val floorMaps by repository.floorMaps.collectAsState()
     val floorMapsLoaded by repository.floorMapsLoaded.collectAsState()
+    val floorSwitchLoading by repository.floorSwitchLoading.collectAsState()
     val unsupportedMapEdits by repository.unsupportedMapEdits.collectAsState()
     val robotFeatureSet by repository.robotFeatureSet.collectAsState()
     val robotNewFeatureInfo by repository.robotNewFeatureInfo.collectAsState()
@@ -267,7 +268,7 @@ fun MapEditScreen(
     }
 
     val pm = parsedMap
-    val blockedReason = repository.editBlockedReason(pm, status.state)
+    val blockedReason = repository.editBlockedReason(pm, status.state, floorSwitchLoading)
     // Kinds the robot's flags say it can't store, plus any it refused while saving.
     val unsupportedKinds = unsupportedMapEdits + advertisedUnsupportedMapEdits(
         robotNewFeatureInfo,
