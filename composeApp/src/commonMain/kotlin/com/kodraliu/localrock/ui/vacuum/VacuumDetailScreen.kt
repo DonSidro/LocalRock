@@ -1889,7 +1889,8 @@ private fun ColumnScope.ControlRail(
     onBack: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    val active = status.state in CLEANING_STATES || status.state == VacuumStateCodes.PAUSED
+    // A job paused on the dock (recharging mid-clean) still has in_cleaning set and needs Stop too.
+    val active = status.state in CLEANING_STATES || status.state == VacuumStateCodes.PAUSED || (status.inCleaning ?: 0) != 0
     val primary = primaryAction(status, selectedRoomCount, actions)
     IconButton(onClick = onBack) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
