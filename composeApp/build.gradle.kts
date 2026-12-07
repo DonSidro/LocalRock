@@ -106,6 +106,9 @@ compose.desktop {
             description = "Local-network client for Roborock vacuums"
             // java.prefs holds the app settings; jdk.crypto.ec is needed for TLS to EC certificates.
             modules("java.prefs", "jdk.crypto.ec", "java.naming")
+            // The Windows certificate store (Windows-ROOT), so user-installed CAs are trusted. The module
+            // only exists in Windows JDKs, and each installer is built on its own OS.
+            if (System.getProperty("os.name").startsWith("Windows")) modules("jdk.crypto.mscapi")
             windows {
                 menuGroup = "LocalRock"
                 perUserInstall = true

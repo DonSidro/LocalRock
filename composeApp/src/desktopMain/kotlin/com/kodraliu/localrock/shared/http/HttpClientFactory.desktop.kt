@@ -8,6 +8,10 @@ import io.ktor.client.plugins.logging.Logger
 actual fun newPlatformHttpClient(
     block: HttpClientConfig<*>.() -> Unit
 ): HttpClient = HttpClient(OkHttp) {
+    // OkHttp builds its own trust manager from the JRE's CAs; use the one that also trusts the OS store.
+    engine {
+        config { sslSocketFactory(DesktopTrust.sslContext.socketFactory, DesktopTrust.trustManager) }
+    }
     block()
 }
 
