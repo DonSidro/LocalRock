@@ -148,6 +148,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -1001,8 +1002,6 @@ private fun SessionRoomsBadge(roomNames: List<String>, modifier: Modifier = Modi
 
 // Stylised, not to scale: tall enough that walls read as walls instead of thin borders.
 private const val WALL_HEIGHT_CELLS = 7f
-private const val MIN_ZOOM = 0.4f
-private const val MAX_ZOOM = 8f
 // Degrees of tilt per screen pixel two fingers are dragged vertically; a full-screen drag is about 70°.
 private const val TILT_DEGREES_PER_PX = 0.05f
 
@@ -1117,16 +1116,8 @@ private fun VacuumMapImage(
                 .clipToBounds()
                 .onMouseWheelZoom(identity, is3D) { cursor, factor, view ->
                     // The pinch zoom below, driven by the wheel about the cursor.
-                    val newZoom = (mapViewport.zoom * factor).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                    val center = Offset(view.width / 2f, view.height / 2f)
                     val fit = drawn.forHitTest { currentViewFor(view.width, view.height) }.k / mapViewport.zoom
-                    val panPx = mapViewport.pan * fit
-                    val moved = (cursor - center) - ((cursor - center) - panPx) * (newZoom / mapViewport.zoom)
-                    mapViewport.pan = Offset(
-                        moved.x.coerceIn(-view.width, view.width),
-                        moved.y.coerceIn(-view.height, view.height),
-                    ) / fit
-                    mapViewport.zoom = newZoom
+                    mapViewport.zoomAbout(cursor, factor, Offset.Zero, view, fit)
                 }
                 .pointerInput(identity, is3D) {
                     // Pinch zooms about the fingers. In 3D the model behaves like a maps app's 3D
@@ -1134,20 +1125,11 @@ private fun VacuumMapImage(
                     // fingers dragged up or down together tip the camera. The flat map keeps the
                     // heading chosen with the rotate button, and two fingers pan it.
                     detectMapGestures { centroid, panChange, zoomChange, rotation, fingers ->
-                        val newZoom = (mapViewport.zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
                         val tilting = is3D && isTiltDrag(fingers, panChange, zoomChange, rotation)
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        // The pan is kept in units of the framed view; this works in pixels and converts back.
-                        val fit = drawn.forHitTest { currentViewFor(size.width.toFloat(), size.height.toFloat()) }.k / mapViewport.zoom
-                        val panPx = mapViewport.pan * fit
-                        val moved = (centroid - center) - ((centroid - center) - panPx) * (newZoom / mapViewport.zoom) +
-                            (if (tilting) Offset.Zero else panChange)
-                        // Loose clamp so the plan can't be flung entirely out of reach.
-                        mapViewport.pan = Offset(
-                            moved.x.coerceIn(-size.width.toFloat(), size.width.toFloat()),
-                            moved.y.coerceIn(-size.height.toFloat(), size.height.toFloat()),
-                        ) / fit
-                        mapViewport.zoom = newZoom
+                        val view = size.toSize()
+                        // The pan is kept in units of the framed view; zoomAbout works in pixels and converts back.
+                        val fit = drawn.forHitTest { currentViewFor(view.width, view.height) }.k / mapViewport.zoom
+                        mapViewport.zoomAbout(centroid, zoomChange, if (tilting) Offset.Zero else panChange, view, fit)
                         if (is3D && rotation != 0f) currentOnYawBy(rotation)
                         // Dragging up tips the camera toward the horizon, as in a maps app.
                         if (tilting && panChange.y != 0f) currentOnTiltBy(-panChange.y * TILT_DEGREES_PER_PX)
