@@ -659,9 +659,7 @@ class VacuumRepository(
         val mapIndex = saveMapIndex(_floorMaps.value, _status.value.loadedMapFlag)
         mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
         val index = mapIndex!!
-        if (editedMapIndex != null && editedMapIndex != index) {
-            throw MapEditException("The robot loaded another map while you were editing, so nothing was saved. Reopen the editor and try again.")
-        }
+        mapSwitchedBlocker(editedMapIndex, index)?.let { throw MapEditException(it) }
         val restrictionsChanged = !restrictionsMatch(map, noGoZones, map.noMopZones, walls)
         val carpetsChanged = !sameZones(carpets, map.carpetAreas)
         val thresholdsChanged = !sameZones(thresholds, map.thresholds)

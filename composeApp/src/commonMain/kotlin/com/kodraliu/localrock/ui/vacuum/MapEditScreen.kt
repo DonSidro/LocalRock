@@ -119,6 +119,7 @@ import com.kodraliu.localrock.shared.vacuum.FurnitureSupport
 import com.kodraliu.localrock.shared.vacuum.UnsupportedMapEditException
 import com.kodraliu.localrock.shared.vacuum.advertisedUnsupportedMapEdits
 import com.kodraliu.localrock.shared.vacuum.mapIndexBlocker
+import com.kodraliu.localrock.shared.vacuum.mapSwitchedBlocker
 import com.kodraliu.localrock.shared.vacuum.restrictionSaveBlocker
 import com.kodraliu.localrock.shared.vacuum.restrictionsMatch
 import com.kodraliu.localrock.shared.vacuum.thresholdStrip
@@ -275,13 +276,17 @@ fun MapEditScreen(
         mapHasThresholds = pm?.thresholds?.isNotEmpty() == true,
     )
     val mapIndex = saveMapIndex(floorMaps, status.loadedMapFlag)
+    // The map the edits belong to: follows the robot until the first edit, then stays put like the
+    // shapes do, so a map the robot loads mid-edit can't receive this map's zones.
+    var editedMapIndex by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(mapIndex, dirty) { if (!dirty) editedMapIndex = mapIndex }
     // Carpets and thresholds only need the map index; no-go zones and walls also need save_map to
     // be safe on this map.
     // Until the robot's map list arrives nothing is blocked for drawing; only Save waits for it.
     val indexBlocker = when {
         !floorMapsLoaded -> null
         floorMaps.isEmpty() -> "The robot has no saved map yet. Map edits need a saved map."
-        else -> mapIndexBlocker(mapIndex)
+        else -> mapIndexBlocker(mapIndex) ?: mapSwitchedBlocker(editedMapIndex.takeIf { dirty }, mapIndex)
     }
     val saveBlocker = if (floorMapsLoaded) pm?.let { restrictionSaveBlocker(it, mapIndex) } else null
     val restrictionsChanged = pm != null &&
@@ -569,7 +574,7 @@ fun MapEditScreen(
                     val savedWalls = walls
                     runEdit("Saved. The robot's map shows the changes.") {
                         try {
-                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips, editedMapIndex = mapIndex)
+                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips, editedMapIndex = editedMapIndex)
                         } catch (e: UnsupportedMapEditException) {
                             // The rest is saved and read back; showing the robot's map again drops
                             // the shapes it can't store.

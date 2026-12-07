@@ -202,6 +202,16 @@ private const val MOP_ONLY_AREAS_BLOCK = 23
 fun mapIndexBlocker(mapIndex: Int?): String? =
     if (mapIndex == null) "LocalRock can't tell which saved map the robot has loaded, so map edits can't be saved. Load a map under Maps and try again." else null
 
+/**
+ * Set when the robot has loaded another map since the editor started on [editedMapIndex]: the edits on
+ * screen belong to that map, and saving them under [mapIndex] would overwrite another floor (#113).
+ */
+fun mapSwitchedBlocker(editedMapIndex: Int?, mapIndex: Int?): String? =
+    if (editedMapIndex != null && mapIndex != editedMapIndex) MAP_SWITCHED_MESSAGE else null
+
+internal const val MAP_SWITCHED_MESSAGE =
+    "The robot loaded another map while you were editing, so these changes can't be saved. Reopen the editor and try again."
+
 fun restrictionVertexCount(walls: Int, zones: Int): Int = walls * 2 + zones * 4
 
 private fun coord(v: Int): JsonPrimitive {

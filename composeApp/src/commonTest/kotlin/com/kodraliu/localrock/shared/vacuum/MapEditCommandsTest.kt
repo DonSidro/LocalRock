@@ -296,6 +296,15 @@ class MapEditCommandsTest {
     }
 
     @Test
+    fun edits_are_refused_once_the_robot_has_loaded_another_map() {
+        assertNull(mapSwitchedBlocker(editedMapIndex = 1, mapIndex = 1))
+        assertNull(mapSwitchedBlocker(editedMapIndex = null, mapIndex = 2))
+        assertEquals(MAP_SWITCHED_MESSAGE, mapSwitchedBlocker(editedMapIndex = 1, mapIndex = 2))
+        // The robot no longer names a loaded map: still not the map that was edited.
+        assertEquals(MAP_SWITCHED_MESSAGE, mapSwitchedBlocker(editedMapIndex = 1, mapIndex = null))
+    }
+
+    @Test
     fun backup_and_restore_name_the_map_by_its_flag() {
         // manual_bak_map and recover_multi_map, captured on the S8 2026-10-28.
         assertEquals("""{"map_flag":0}""", encodeMapFlagParams(0).toString())
