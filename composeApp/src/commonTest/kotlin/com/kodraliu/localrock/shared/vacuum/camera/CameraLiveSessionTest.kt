@@ -66,8 +66,15 @@ class CameraLiveSessionTest {
         var failResult: JsonElement? = null
         var cleanupUnavailable = false
         var candidates: JsonElement = JsonArray(emptyList())
+        var turnNotReady = 0
+        var startRefusals = 0
+        var startRefusalCode = -10015
         override suspend fun call(method: String, params: JsonElement): V1Response {
             calls += method
+            if (method == "start_camera_preview" && startRefusals > 0) {
+                startRefusals--
+                return V1Response(null, null, buildJsonObject { put("code", startRefusalCode) })
+            }
             if (method == failMethod) return V1Response(null, failResult, buildJsonObject {
                 put("code", failCode); put("message", "private-robot-payload")
             })
@@ -97,7 +104,7 @@ class CameraLiveSessionTest {
                     delay(voiceStopDelay)
                     JsonArray(listOf(JsonPrimitive("ok")))
                 }
-                "get_turn_server" -> buildJsonObject {
+                "get_turn_server" -> if (turnNotReady-- > 0) buildJsonObject { put("url", "retry") } else buildJsonObject {
                     put("url", "turn:example.test:3478"); put("user", "test"); put("pwd", "test")
                 }
                 "get_device_sdp" -> buildJsonObject {
@@ -465,6 +472,31 @@ class CameraLiveSessionTest {
         live.dispose()
     }
 
+    @Test fun transientStartRefusalIsRetriedBeforeStreaming() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc().apply { startRefusals = 2 }; val live = live(rpc)
+        live.start("1234"); runCurrent(); advanceTimeBy(1_100); runCurrent()
+        assertEquals(3, rpc.calls.count { it == "start_camera_preview" })
+        assertEquals(CameraLiveSession.State.Streaming, live.state.value)
+        live.dispose()
+    }
+
+    @Test fun permanentStartRefusalShowsTheOfficialTextOnce() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc().apply { startRefusals = 1; startRefusalCode = -10011 }; val live = live(rpc)
+        live.start("1234"); runCurrent()
+        val text = assertIs<CameraLiveSession.State.Failed>(live.state.value).message
+        assertEquals("Please move the device away from the charging dock to view the video. (error -101)", text)
+        assertEquals(1, rpc.calls.count { it == "start_camera_preview" })
+        live.dispose()
+    }
+
+    @Test fun turnServerRetryAnswerIsPolledUntilTheRelayIsReady() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc().apply { turnNotReady = 2 }; val live = live(rpc)
+        live.start("1234"); runCurrent(); advanceTimeBy(1_100); runCurrent()
+        assertEquals(3, rpc.calls.count { it == "get_turn_server" })
+        assertEquals(CameraLiveSession.State.Streaming, live.state.value)
+        live.dispose()
+    }
+
     @Test fun failedCleanupIsVisibleAndNeverStopsUnknownClient() = runTest(timeout = 10.seconds) {
         val rpc = FakeRpc(); val live = live(rpc)
         live.start("1234"); runCurrent(); rpc.cleanupUnavailable = true
@@ -648,5 +680,50 @@ class CameraLiveSessionTest {
         live.dispose()
     }
 
+
+    @Test fun s7_maxv_ack_and_all_offer_variants_survive_start_and_turn_retries_without_audio() = runTest {
+        // S7 MaxV accepts ["ok"] for PIN verification. Retry behavior is simulated,
+        // not a claim that these transient errors were captured on that model.
+        for (variant in CameraVideoTest.entries) {
+            val rpc = FakeRpc().apply {
+                pinResult = Json.parseToJsonElement("[\"ok\"]")
+                startRefusals = 2
+                turnNotReady = 2
+            }
+            val peer = FakePeer()
+            val live = live(rpc, peer)
+            live.start("1234", variant)
+            advanceTimeBy(2_100); runCurrent()
+            assertIs<CameraLiveSession.State.Streaming>(live.state.value)
+            assertEquals(variant.offerOptions, peer.offerOptions)
+            assertEquals(listOf(variant.previewQuality), rpc.qualities)
+            assertEquals(3, rpc.calls.count { it == "start_camera_preview" })
+            assertEquals(3, rpc.calls.count { it == "get_turn_server" })
+            assertEquals(0, peer.microphoneRequests)
+            assertFalse(peer.audioActive)
+            assertFalse("start_voice_chat" in rpc.calls)
+            live.stop(); runCurrent()
+            assertEquals(listOf("test-client-1"), rpc.stoppedIds)
+            assertTrue(peer.closed)
+            live.dispose()
+        }
+    }
+
+    @Test fun stopping_during_turn_retry_releases_preview_and_never_resumes_connection() = runTest {
+        val rpc = FakeRpc().apply { turnNotReady = 100 }
+        val peer = FakePeer()
+        val live = live(rpc, peer)
+        live.start("1234"); runCurrent()
+        assertEquals(1, rpc.calls.count { it == "get_turn_server" })
+        live.stop(); runCurrent()
+        val stoppedCalls = rpc.calls.toList()
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(stoppedCalls, rpc.calls)
+        assertEquals(listOf("test-client-1"), rpc.stoppedIds)
+        assertFalse("send_sdp_to_robot" in rpc.calls)
+        assertEquals(0, peer.microphoneRequests)
+        assertIs<CameraLiveSession.State.Idle>(live.state.value)
+        live.dispose()
+    }
 }
 
