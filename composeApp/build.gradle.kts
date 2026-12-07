@@ -10,6 +10,9 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+/** The app version, shown to users: Android's versionName and the desktop installers' version. */
+val appVersionName = "1.5.0"
+
 kotlin {
     androidTarget {
         compilerOptions {
@@ -102,7 +105,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "LocalRock"
-            packageVersion = "1.5.0"
+            // Installers need plain MAJOR.MINOR.PATCH, so a suffix such as "-beta1" is dropped.
+            packageVersion = appVersionName.substringBefore('-')
             description = "Local-network client for Roborock vacuums"
             // java.prefs holds the app settings; jdk.crypto.ec is needed for TLS to EC certificates.
             modules("java.prefs", "jdk.crypto.ec", "java.naming")
@@ -142,7 +146,7 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 11
-        versionName = "1.5.0"
+        versionName = appVersionName
     }
     packaging {
         resources {
