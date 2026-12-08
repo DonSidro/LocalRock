@@ -91,6 +91,8 @@ object SettingsStrings {
     const val SERVER = "Server" // inferred
     const val DEVICE_ID = "Device ID" // inferred
     const val UNKNOWN = "Unknown" // inferred
+    const val EXPERIMENTAL_VIDEO = "Experimental video" // inferred
+    const val EXPERIMENTAL_VIDEO_DETAIL = "Show video controls on supported robots. Requires server camera support and a reachable TURN endpoint." // inferred
     const val SAVE = "Save" // inferred
     const val CANCEL = "Cancel" // verified
     const val RENAMED = "Robot renamed" // inferred

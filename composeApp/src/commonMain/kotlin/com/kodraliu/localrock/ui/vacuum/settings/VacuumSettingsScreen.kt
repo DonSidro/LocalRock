@@ -80,6 +80,7 @@ fun VacuumSettingsScreen(
     val history by repository.cleanHistory.collectAsState()
     val robotSettings by repository.robotSettings.collectAsState()
     val newestRun by NewestRunCache.flow(repository).collectAsState()
+    val status by repository.status.collectAsState()
 
     LoadFeatureRowsOnEntry(viewModel)
     LaunchedOnEntry {
@@ -90,7 +91,7 @@ fun VacuumSettingsScreen(
     }
 
     val now = Instant.fromEpochSeconds(currentEpochSeconds()).toLocalDateTime(TimeZone.currentSystemDefault())
-    val (duration, area) = lastCleanFigures(lastCleanRecord(history) ?: newestRun)
+    val (duration, area) = lastCleanFigures(lastCleanRecord(history) ?: newestRun, status.cleanArea, status.cleanTime)
     // Decided from what the robot advertises, known on open, so these rows never pop in after the reads.
     val floorRows = viewModel.betaFeatureDefs.collectAsState().value.any { it.section == FeatureSection.FLOOR } || floorFeatureGroups(betaFeatures).isNotEmpty()
     val obstacleRows = viewModel.betaFeatureDefs.collectAsState().value.any { it.section == FeatureSection.OBSTACLE } || betaFeatures.inSection(FeatureSection.OBSTACLE).isNotEmpty()

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
@@ -31,6 +32,7 @@ import com.kodraliu.localrock.ui.components.BonusKind
 import com.kodraliu.localrock.ui.components.SettingGroup
 import com.kodraliu.localrock.ui.components.SettingRowClickable
 import com.kodraliu.localrock.ui.components.SettingRowInfo
+import com.kodraliu.localrock.ui.components.SettingRowSwitch
 import com.kodraliu.localrock.ui.strings.SettingsStrings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -44,6 +46,7 @@ fun VacuumProductInfoScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
     val duid = viewModel.repository.duid
     val devices by container.deviceRepository.devices.collectAsState()
     val serverUrl by container.appSettings.serverBaseUrl.collectAsState()
+    val videoEnabled by viewModel.videoEnabled.collectAsState()
     val device = devices.firstOrNull { it.duid == duid }
     val name = device?.name ?: viewModel.deviceName
     var renaming by remember { mutableStateOf(false) }
@@ -74,6 +77,15 @@ fun VacuumProductInfoScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
                 SettingRowInfo(Icons.Default.Dns, AppColors.Good, SettingsStrings.SERVER, serverUrl ?: SettingsStrings.UNKNOWN)
                 RowDivider()
                 SettingRowInfo(Icons.Default.Fingerprint, AppColors.Good, SettingsStrings.DEVICE_ID, duid)
+            }
+        }
+        item {
+            SettingGroup {
+                SettingRowSwitch(
+                    Icons.Default.Videocam, AppColors.AccentPurple,
+                    SettingsStrings.EXPERIMENTAL_VIDEO, SettingsStrings.EXPERIMENTAL_VIDEO_DETAIL,
+                    checked = videoEnabled, onCheckedChange = viewModel::setVideoEnabled,
+                )
             }
         }
     }

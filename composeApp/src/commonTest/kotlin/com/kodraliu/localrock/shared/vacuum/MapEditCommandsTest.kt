@@ -269,7 +269,7 @@ class MapEditCommandsTest {
         assertTrue(restrictionSaveBlocker(map(blocks = setOf(23)), 0)!!.contains("mop-only"))
         assertTrue(restrictionSaveBlocker(map(noMop = listOf(noGo.copy(kind = ZoneKind.NO_MOP))), 0)!!.contains("no-mop"))
         assertNull(restrictionSaveBlocker(map(), mapIndex = 1))
-        assertTrue(restrictionSaveBlocker(map(), mapIndex = null)!!.contains("single saved map"))
+        assertTrue(restrictionSaveBlocker(map(), mapIndex = null)!!.contains("which saved map"))
     }
 
     @Test
@@ -279,6 +279,29 @@ class MapEditCommandsTest {
         assertEquals(1, saveMapIndex(listOf(FloorMap("Home", 1))))
         assertNull(saveMapIndex(emptyList()))
         assertNull(saveMapIndex(listOf(FloorMap("Down", 0), FloorMap("Up", 1))))
+    }
+
+    @Test
+    fun with_several_maps_the_index_is_the_map_the_robot_reports_as_loaded() {
+        val maps = listOf(FloorMap("Down", 0), FloorMap("Up", 1), FloorMap("Attic", 2))
+        // map_status 7 with map 1 loaded, 11 with map 2 (captured 2026-09-29).
+        assertEquals(1, saveMapIndex(maps, VacuumStatus(mapStatus = 7).loadedMapFlag))
+        assertEquals(2, saveMapIndex(maps, VacuumStatus(mapStatus = 11).loadedMapFlag))
+        // No status yet, an unsaved new map, or a flag that isn't in the list: not known.
+        assertNull(saveMapIndex(maps, null))
+        assertNull(saveMapIndex(maps, UNSAVED_MAP_FLAG))
+        assertNull(saveMapIndex(maps, 5))
+        // A single map is still that map, whatever the status says.
+        assertEquals(1, saveMapIndex(listOf(FloorMap("Home", 1)), loadedMapFlag = 0))
+    }
+
+    @Test
+    fun edits_are_refused_once_the_robot_has_loaded_another_map() {
+        assertNull(mapSwitchedBlocker(editedMapIndex = 1, mapIndex = 1))
+        assertNull(mapSwitchedBlocker(editedMapIndex = null, mapIndex = 2))
+        assertEquals(MAP_SWITCHED_MESSAGE, mapSwitchedBlocker(editedMapIndex = 1, mapIndex = 2))
+        // The robot no longer names a loaded map: still not the map that was edited.
+        assertEquals(MAP_SWITCHED_MESSAGE, mapSwitchedBlocker(editedMapIndex = 1, mapIndex = null))
     }
 
     @Test

@@ -73,6 +73,9 @@ class VacuumRepository(
     val mapBytes: StateFlow<ByteArray?> = _mapBytes
 
     private val _parsedMap = MutableStateFlow<ParsedMap?>(null)
+    // True until the first map request after opening has finished, so the screen can say "loading" rather than "no map".
+    private val _firstMapPending = MutableStateFlow(true)
+    val firstMapPending: StateFlow<Boolean> = _firstMapPending
     val parsedMap: StateFlow<ParsedMap?> = _parsedMap
 
     private val _mapStatus = MutableStateFlow("idle")
@@ -189,9 +192,30 @@ class VacuumRepository(
     val unresponsive: StateFlow<Boolean> = unansweredPolls.unresponsive
 
     private var pollJob: Job? = null
+
+    private val _petSearchActive = MutableStateFlow(false)
+    private val petSearch = PetSearchTracker()
+    private val petClock = kotlin.time.TimeSource.Monotonic.markNow()
+    private var petSearchTimeoutJob: Job? = null
+
+    /** True while a patrol that this app started as a pet search is running, so it can say "Searching for pets". */
+    val petSearchActive: StateFlow<Boolean> = _petSearchActive
+
+    init {
+        // The flag lives from the start of the pet search until the patrol ends, the robot docks or it times out.
+        scope.launch {
+            _status.collect {
+                if (petSearch.active) _petSearchActive.value = petSearch.onState(it.state, petClock.elapsedNow().inWholeMilliseconds)
+            }
+        }
+    }
     private var dpsJob: Job? = null
     private var mapPollJob: Job? = null
     private var floorSwitchRefreshJob: Job? = null
+    private val _floorSwitchLoading = MutableStateFlow(false)
+    /** True after a map switch while the robot may still be sending the previous map (#54). */
+    val floorSwitchLoading: StateFlow<Boolean> = _floorSwitchLoading
+    private var floorSwitchGeneration = 0
 
     suspend fun attach() {
         check(pollJob == null) { "Already attached" }
@@ -250,6 +274,8 @@ class VacuumRepository(
                 delay(pollIntervalMs)
             }
         }
+        // An unreachable robot must not leave the screen on "loading" forever.
+        scope.launch { delay(20_000); _firstMapPending.value = false }
         mapPollJob = scope.launch {
             var loaded = false
             while (isActive) {
@@ -257,9 +283,10 @@ class VacuumRepository(
                 runCatching { fetchMap() }
                     .onSuccess { loaded = true }
                     .onFailure { println("[VacLocal] fetchMap FAILED: ${it::class.simpleName}: ${it.message}") }
+                _firstMapPending.value = false
                 // Until a map has arrived, ask again soon: sitting out the idle minute after a
                 // failed first request left the screen without a map for up to two minutes.
-                delay(
+                waitForNextMapPoll(
                     when {
                         !loaded -> MAP_RETRY_MS
                         _status.value.state in ACTIVE_STATES -> MAP_FAST_POLL_MS
@@ -270,6 +297,28 @@ class VacuumRepository(
         }
     }
 
+
+    @kotlin.concurrent.Volatile
+    private var liveMapViewers = 0
+
+    /**
+     * A screen that shows the map calls this with true while it is open and false when it closes, so the
+     * robot's icon keeps up while the robot is moving. Only the camera live view uses it; the detail screen
+     * keeps the normal rate. Overlapping callers are counted.
+     */
+    fun setLiveMapRate(on: Boolean) {
+        liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
+    }
+
+    private suspend fun waitForNextMapPoll(normalMs: Long) {
+        var waited = 0L
+        while (true) {
+            val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
+            if (waited >= mapPollIntervalMs(live, normalMs)) break
+            delay(250)
+            waited += 250
+        }
+    }
 
     suspend fun forceReconnect() {
         runCatching { mqttClient.forceReconnect() }
@@ -289,6 +338,8 @@ class VacuumRepository(
         dpsJob?.cancel(); dpsJob = null
         mapPollJob?.cancel(); mapPollJob = null
         floorSwitchRefreshJob?.cancel(); floorSwitchRefreshJob = null
+        floorSwitchGeneration++
+        _floorSwitchLoading.value = false
         scope.launch { session.close() }
     }
 
@@ -393,6 +444,11 @@ class VacuumRepository(
 
     suspend fun setFanPower(level: Int) =
         setOneMotorMode("set_custom_mode", session.setCustomMode(level)) { it.copy(fanPower = level) }
+
+    suspend fun setWaterBoxDistance(distance: Int) {
+        session.setWaterBoxDistanceOff(distance).requireOk("set_water_box_distance_off")
+        _status.update { it.copy(distanceOff = distance) }
+    }
 
     suspend fun setWaterBoxMode(level: Int) =
         setOneMotorMode("set_water_box_custom_mode", session.setWaterBoxCustomMode(level)) { it.copy(waterBoxMode = level) }
@@ -535,6 +591,13 @@ class VacuumRepository(
             throw IllegalStateException("Dock the robot and finish its current task before looking for your pet")
         }
         session.startPetSearch().requireOk("app_start_pet_patrol")
+        petSearch.start(petClock.elapsedNow().inWholeMilliseconds)
+        _petSearchActive.value = true
+        petSearchTimeoutJob?.cancel()
+        petSearchTimeoutJob = scope.launch {
+            delay(PetSearchTracker.TIMEOUT_MS)
+            _petSearchActive.value = petSearch.onTick(petClock.elapsedNow().inWholeMilliseconds)
+        }
     }
 
     suspend fun fetchMatterStatus(): MatterInfo? =
@@ -607,10 +670,16 @@ class VacuumRepository(
     val unsupportedMapEdits: StateFlow<Set<ZoneKind>> = _unsupportedMapEdits
 
     /** Why the map can't be edited right now, or null when it can. */
-    fun editBlockedReason(map: ParsedMap? = _parsedMap.value, state: Int? = _status.value.state): String? = when {
+    fun editBlockedReason(
+        map: ParsedMap? = _parsedMap.value,
+        state: Int? = _status.value.state,
+        floorSwitchLoading: Boolean = _floorSwitchLoading.value,
+    ): String? = when {
         demo -> "Map editing is not available in demo mode"
         state in ACTIVE_STATES -> "The robot is busy. Dock it or let it finish before editing the map."
         map == null -> "The map has not loaded yet"
+        // The map on screen can still be the previous floor's, so edits could land on the wrong map.
+        floorSwitchLoading -> MAP_LOADING_MESSAGE
         map.format != MapFormat.LEGACY -> "Map editing is not supported for this robot's map format yet"
         else -> null
     }
@@ -645,21 +714,27 @@ class VacuumRepository(
      * A robot without carpet areas or thresholds answers their command with unknown_method (S7).
      * The other categories are still saved and read back, the kind joins [unsupportedMapEdits], and
      * [UnsupportedMapEditException] says what was not saved.
+     *
+     * [editedMapIndex] is the map the editor showed. On a robot with several maps, the robot's status is
+     * read again first, and nothing is sent if it has since loaded another map (#113).
      */
     suspend fun saveMapEdits(
         noGoZones: List<MapZone>,
         walls: List<VirtualWall>,
         carpets: List<MapZone>,
         thresholds: List<MapZone>,
+        editedMapIndex: Int? = null,
     ): Unit = mapEditMutex.withLock {
         val map = editableMap()
         runCatching { fetchFloorMaps() }
         if (!_floorMapsLoaded.value) {
             throw MapEditException("Couldn't read the robot's saved maps, so nothing was saved. Try again.")
         }
-        val mapIndex = saveMapIndex(_floorMaps.value)
+        if (_floorMaps.value.size > 1) refreshStatus()
+        val mapIndex = saveMapIndex(_floorMaps.value, _status.value.loadedMapFlag)
         mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
         val index = mapIndex!!
+        mapSwitchedBlocker(editedMapIndex, index)?.let { throw MapEditException(it) }
         val restrictionsChanged = !restrictionsMatch(map, noGoZones, map.noMopZones, walls)
         val carpetsChanged = !sameZones(carpets, map.carpetAreas)
         val thresholdsChanged = !sameZones(thresholds, map.thresholds)
@@ -1346,10 +1421,19 @@ class VacuumRepository(
         // A Saros 20 took up to a minute to load the other map and kept sending the old one until
         // then, which showed under the new map's name (#54). Ask again often until it has caught up.
         floorSwitchRefreshJob?.cancel()
+        // shortcut: map editing waits out the whole refresh window (about 1.5 min), since the old and
+        // new map can't be told apart; end it early once the map says which floor it is.
+        _floorSwitchLoading.value = true
+        val generation = ++floorSwitchGeneration
         floorSwitchRefreshJob = scope.launch {
-            repeat(FLOOR_SWITCH_MAP_REFRESHES) {
-                delay(MAP_FAST_POLL_MS)
-                runCatching { fetchMap() }
+            try {
+                repeat(FLOOR_SWITCH_MAP_REFRESHES) {
+                    delay(MAP_FAST_POLL_MS)
+                    runCatching { fetchMap() }
+                }
+            } finally {
+                // A newer switch owns the flag; a cancelled older job must not clear it.
+                if (generation == floorSwitchGeneration) _floorSwitchLoading.value = false
             }
         }
     }
@@ -1361,6 +1445,7 @@ class VacuumRepository(
         _consumableStatus.value = com.kodraliu.localrock.shared.demo.DemoData.consumable
         _cleanSummary.value = com.kodraliu.localrock.shared.demo.DemoData.cleanSummary
         _mapStatus.value = "Demo mode — live map unavailable"
+        _firstMapPending.value = false // no map request runs in demo, so nothing else clears it
     }
 
     private val mapFetchMutex = Mutex()
@@ -1489,6 +1574,7 @@ class VacuumRepository(
             VacuumStateCodes.ZONED_CLEANING,
             VacuumStateCodes.SEGMENT_CLEANING,
             VacuumStateCodes.MAPPING,
+            VacuumStateCodes.PATROLLING,
         )
     }
 }
@@ -1541,6 +1627,8 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
 }
 
 
+internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
+
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     battery = fresh.battery ?: battery,
     state = fresh.state ?: state,
@@ -1562,6 +1650,7 @@ internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     switchMapMode = fresh.switchMapMode ?: switchMapMode,
     inCleaning = fresh.inCleaning ?: inCleaning,
     cleanPercent = fresh.cleanPercent ?: cleanPercent,
+    distanceOff = fresh.distanceOff ?: distanceOff,
 )
 
 

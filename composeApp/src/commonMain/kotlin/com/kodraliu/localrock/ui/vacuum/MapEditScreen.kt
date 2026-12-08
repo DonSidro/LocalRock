@@ -117,6 +117,7 @@ import com.kodraliu.localrock.shared.vacuum.advertisedUnsupportedMapEdits
 import com.kodraliu.localrock.shared.vacuum.MapTool
 import com.kodraliu.localrock.ui.strings.MapStrings
 import com.kodraliu.localrock.shared.vacuum.mapIndexBlocker
+import com.kodraliu.localrock.shared.vacuum.mapSwitchedBlocker
 import com.kodraliu.localrock.shared.vacuum.restrictionSaveBlocker
 import com.kodraliu.localrock.shared.vacuum.restrictionsMatch
 import com.kodraliu.localrock.shared.vacuum.thresholdStrip
@@ -257,6 +258,7 @@ internal fun MapToolEditor(
     val status by repository.status.collectAsState()
     val floorMaps by repository.floorMaps.collectAsState()
     val floorMapsLoaded by repository.floorMapsLoaded.collectAsState()
+    val floorSwitchLoading by repository.floorSwitchLoading.collectAsState()
     val unsupportedMapEdits by repository.unsupportedMapEdits.collectAsState()
     val robotFeatureSet by repository.robotFeatureSet.collectAsState()
     val robotNewFeatureInfo by repository.robotNewFeatureInfo.collectAsState()
@@ -306,7 +308,7 @@ internal fun MapToolEditor(
     }
 
     val pm = parsedMap
-    val blockedReason = repository.editBlockedReason(pm, status.state)
+    val blockedReason = repository.editBlockedReason(pm, status.state, floorSwitchLoading)
     // Kinds the robot's flags say it can't store, plus any it refused while saving.
     val unsupportedKinds = unsupportedMapEdits + advertisedUnsupportedMapEdits(
         robotNewFeatureInfo,
@@ -314,14 +316,18 @@ internal fun MapToolEditor(
         mapHasCarpets = pm?.carpetAreas?.isNotEmpty() == true,
         mapHasThresholds = pm?.thresholds?.isNotEmpty() == true,
     )
-    val mapIndex = saveMapIndex(floorMaps)
+    val mapIndex = saveMapIndex(floorMaps, status.loadedMapFlag)
+    // The map the edits belong to: follows the robot until the first edit, then stays put like the
+    // shapes do, so a map the robot loads mid-edit can't receive this map's zones.
+    var editedMapIndex by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(mapIndex, dirty) { if (!dirty) editedMapIndex = mapIndex }
     // Carpets, thresholds and removal areas only need the map index; no-go zones and walls also
     // need save_map to be safe on this map.
     // Until the robot's map list arrives nothing is blocked for drawing; only Save waits for it.
     val indexBlocker = when {
         !floorMapsLoaded -> null
         floorMaps.isEmpty() -> "The robot has no saved map yet. Map edits need a saved map."
-        else -> mapIndexBlocker(mapIndex)
+        else -> mapIndexBlocker(mapIndex) ?: mapSwitchedBlocker(editedMapIndex.takeIf { dirty }, mapIndex)
     }
     val saveBlocker = if (floorMapsLoaded && !removing) pm?.let { restrictionSaveBlocker(it, mapIndex) } else null
     val restrictionsChanged = pm != null && !removing &&
@@ -655,7 +661,7 @@ internal fun MapToolEditor(
                     val savedWalls = walls
                     runEdit("Saved. The robot's map shows the changes.") {
                         try {
-                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips)
+                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips, editedMapIndex = editedMapIndex)
                         } catch (e: UnsupportedMapEditException) {
                             // The rest is saved and read back; showing the robot's map again drops
                             // the shapes it can't store.
