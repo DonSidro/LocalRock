@@ -36,10 +36,10 @@ data class VacuumStatus(
      * washing the mop), which is how the end of a job is told from a pause in it.
      */
     @SerialName("in_cleaning") val inCleaning: Int? = null,
-    /** How far through the current job the robot says it is, 0..100. */
-    @SerialName("clean_percent") val cleanPercent: Int? = null,
     /** Bits 3 and 4 hold the patrol kind in the official app: 2 is a pet patrol. */
     @SerialName("common_status") val commonStatus: Int? = null,
+    /** How far through the current job the robot says it is, 0..100. */
+    @SerialName("clean_percent") val cleanPercent: Int? = null,
     /** Why the robot heads for the dock in state 26: 1 mop wash, 2 reinstall mounts, 3 detach mounts, 4 emptying. */
     @SerialName("back_type") val backType: Int? = null,
     /** Custom water amount while water_box_mode is 207; lower is wetter (see [CustomWater]). */

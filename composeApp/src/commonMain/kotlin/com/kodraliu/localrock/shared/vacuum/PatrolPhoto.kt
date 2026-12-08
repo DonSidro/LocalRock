@@ -1,6 +1,7 @@
 package com.kodraliu.localrock.shared.vacuum
 
 import com.kodraliu.localrock.shared.protocol.RoborockProtocolException
+import com.kodraliu.localrock.shared.protocol.gunzip
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -19,14 +20,14 @@ internal const val PATROL_TYPE_ORIGINAL = 0
 /** The official app pads a photo id with NULs to this many characters. */
 private const val PHOTO_ID_FIELD = 32
 
-/** A cruise point's thumbnail: its PNG bytes and the placement fields the robot sends with it. */
+/** A cruise point's thumbnail: its image bytes (PNG or JPEG, by robot) and the placement fields the robot sends with it. */
 class PatrolThumbnail(
     val x: Int,
     val y: Int,
     val width: Int,
     val height: Int,
     val angle: Int,
-    val png: ByteArray,
+    val image: ByteArray,
 )
 
 internal fun getPatrolPhotoParams(
@@ -54,7 +55,7 @@ internal fun getPatrolPhotoParams(
 /**
  * The thumbnails in an unzipped get_patrol_photo payload, following the official app's parser: after a
  * 12-byte lead, records of u16 header size, u16 x, y, width, height and angle, a u32 image length at 12,
- * and the PNG at the header size. All little endian.
+ * and the image at the header size. All little endian.
  */
 fun parsePatrolThumbnails(data: ByteArray): List<PatrolThumbnail> {
     val out = mutableListOf<PatrolThumbnail>()
@@ -68,11 +69,22 @@ fun parsePatrolThumbnails(data: ByteArray): List<PatrolThumbnail> {
         out += PatrolThumbnail(
             x = u16(data, off + 2), y = u16(data, off + 4), width = u16(data, off + 6),
             height = u16(data, off + 8), angle = u16(data, off + 10),
-            png = data.copyOfRange(start.toInt(), end.toInt()),
+            image = data.copyOfRange(start.toInt(), end.toInt()),
         )
         off = end.toInt()
     }
     return out
+}
+
+/**
+ * A cipher_suite 0 thumbnail reply. Most robots gzip it; the Qrevo Edge 2 Flow (a328) sends the records
+ * uncompressed, with JPEG images (#159). Anything that is neither fails, so the caller can try the other suite.
+ */
+internal fun unpackPlainPatrolPayload(body: ByteArray): ByteArray {
+    if (body.size >= 2 && body[0] == 0x1f.toByte() && body[1] == 0x8b.toByte()) return gunzip(body)
+    val records = runCatching { parsePatrolThumbnails(body) }.getOrNull()
+    if (records.isNullOrEmpty()) throw PatrolPhotoException("The robot sent photo data this app can't read")
+    return body
 }
 
 private const val LEAD_BYTES = 12

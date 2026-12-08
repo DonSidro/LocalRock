@@ -1,28 +1,36 @@
 package com.kodraliu.localrock.shared.webrtc
 
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import com.kodraliu.localrock.shared.protocol.appContextOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
+import org.webrtc.Logging
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpCapabilities
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoTrack
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.UUID
 
 actual val liveViewSupported: Boolean = true
 
@@ -35,6 +43,8 @@ private val peerConnectionFactory: PeerConnectionFactory by lazy {
     PeerConnectionFactory.initialize(
         PeerConnectionFactory.InitializationOptions.builder(ctx).createInitializationOptions()
     )
+    // Native diagnostics can contain SDP/ICE. Use only the sanitized stats shown by the app.
+    Logging.enableLogToDebugOutput(Logging.Severity.LS_NONE)
     PeerConnectionFactory.builder()
         .setVideoDecoderFactory(DefaultVideoDecoderFactory(rtcEglBase.eglBaseContext))
         .setVideoEncoderFactory(DefaultVideoEncoderFactory(rtcEglBase.eglBaseContext, true, true))
@@ -50,6 +60,13 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
     override val connectionState: StateFlow<RtcConnectionState> = _connectionState
 
     val videoTrack = MutableStateFlow<VideoTrack?>(null)
+
+    private var audioTransceiver: RtpTransceiver? = null
+    private var micSource: AudioSource? = null
+    private var micTrack: AudioTrack? = null
+    private var remoteAudio: AudioTrack? = null
+    private var savedMode: Int? = null
+    private var savedSpeaker: Boolean? = null
 
     private val pc: PeerConnection
 
@@ -70,51 +87,154 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
         }
     }
 
-    override suspend fun createOffer(): String {
-        pc.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
-        )
-        pc.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
-        )
-        val offer = suspendCoroutine<SessionDescription> { cont ->
+    override suspend fun createOffer(options: RtcOfferOptions): String {
+        val video = MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
+        val audio = MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO
+        for (kind in listOf(audio, video)) {
+            val streams = if (kind == audio) listOf(UUID.randomUUID().toString()) else emptyList()
+            // Metadata only: never attach a microphone/camera capture source or local track.
+            val transceiver = requireNotNull(pc.addTransceiver(kind, RtpTransceiver.RtpTransceiverInit(
+                RtpTransceiver.RtpTransceiverDirection.SEND_RECV, streams)))
+            val codecs = peerConnectionFactory.getRtpReceiverCapabilities(kind).codecs
+                .mapNotNull { codec -> codecRank(codec, options.compactCodecs)?.let { it to codec } }
+                .sortedBy { it.first }.map { it.second }
+            check(codecs.any { if (kind == audio) it.name.equals("opus", true) else
+                it.name.equals("h264", true) && it.parameters["profile-level-id"]?.lowercase()?.startsWith("42e0") == true }) {
+                "Required video offer codecs unavailable"
+            }
+            transceiver.setCodecPreferences(codecs)
+            if (kind == audio) audioTransceiver = transceiver
+        }
+        val offer = suspendCancellableCoroutine<SessionDescription> { cont ->
             pc.createOffer(object : SdpObserverAdapter() {
-                override fun onCreateSuccess(desc: SessionDescription) = cont.resume(desc)
-                override fun onCreateFailure(error: String?) =
-                    cont.resumeWithException(RuntimeException("createOffer failed: $error"))
+                override fun onCreateSuccess(desc: SessionDescription) { if (cont.isActive) cont.resume(desc) }
+                override fun onCreateFailure(error: String?) {
+                    if (cont.isActive) cont.resumeWithException(RuntimeException("Video offer creation failed"))
+                }
             }, MediaConstraints())
         }
-        suspendCoroutine<Unit> { cont ->
+        suspendCancellableCoroutine<Unit> { cont ->
             pc.setLocalDescription(object : SdpObserverAdapter() {
-                override fun onSetSuccess() = cont.resume(Unit)
-                override fun onSetFailure(error: String?) =
-                    cont.resumeWithException(RuntimeException("setLocalDescription failed: $error"))
+                override fun onSetSuccess() { if (cont.isActive) cont.resume(Unit) }
+                override fun onSetFailure(error: String?) {
+                    if (cont.isActive) cont.resumeWithException(RuntimeException("Local video description rejected"))
+                }
             }, offer)
         }
         return offer.description
     }
 
     override suspend fun setRemoteAnswer(sdp: String) {
-        suspendCoroutine<Unit> { cont ->
+        suspendCancellableCoroutine<Unit> { cont ->
             pc.setRemoteDescription(object : SdpObserverAdapter() {
-                override fun onSetSuccess() = cont.resume(Unit)
-                override fun onSetFailure(error: String?) =
-                    cont.resumeWithException(RuntimeException("setRemoteDescription failed: $error"))
+                override fun onSetSuccess() { if (cont.isActive) cont.resume(Unit) }
+                override fun onSetFailure(error: String?) {
+                    if (cont.isActive) cont.resumeWithException(RuntimeException("Video answer rejected"))
+                }
             }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
         }
     }
 
-    override fun addRemoteCandidate(candidate: RtcIceCandidate) {
-        pc.addIceCandidate(IceCandidate(candidate.sdpMid ?: "0", candidate.sdpMLineIndex, candidate.candidate))
+    override suspend fun addRemoteCandidate(candidate: RtcIceCandidate) {
+        check(pc.addIceCandidate(IceCandidate(candidate.sdpMid ?: "0", candidate.sdpMLineIndex, candidate.candidate))) {
+            "Video candidate rejected"
+        }
+    }
+
+    override suspend fun diagnostics(): RtcDiagnostics = suspendCancellableCoroutine { cont ->
+        pc.getStats { report ->
+            val stats = report.statsMap
+            val video = stats.values.firstOrNull {
+                it.type == "inbound-rtp" && (it.members["kind"] ?: it.members["mediaType"]) == "video"
+            }
+            val transport = (video?.members?.get("transportId") as? String)?.let { stats[it] }
+            val pair = (transport?.members?.get("selectedCandidatePairId") as? String)?.let { stats[it] }
+            val local = (pair?.members?.get("localCandidateId") as? String)?.let { stats[it] }
+            val remote = (pair?.members?.get("remoteCandidateId") as? String)?.let { stats[it] }
+            val frames = (video?.members?.get("framesDecoded") as? Number)?.toLong() ?: 0L
+            val result = selectedPairDiagnostics(
+                local?.members?.get("candidateType") as? String,
+                remote?.members?.get("candidateType") as? String,
+                local?.members?.get("protocol") as? String,
+                frames > 0L,
+                (video?.members?.get("frameWidth") as? Number)?.toInt() ?: 0,
+                (video?.members?.get("frameHeight") as? Number)?.toInt() ?: 0,
+            )
+            if (cont.isActive) cont.resume(result)
+        }
+    }
+
+    override val supportsVoiceCall: Boolean = true
+
+    override suspend fun requestMicrophonePermission(): Boolean = MicrophoneAccess.request()
+
+    override suspend fun startVoiceCall() {
+        val sender = requireNotNull(audioTransceiver) { "No audio line" }.sender
+        if (micTrack == null) {
+            val source = peerConnectionFactory.createAudioSource(MediaConstraints())
+            micSource = source
+            micTrack = peerConnectionFactory.createAudioTrack("mic", source)
+            sender.setTrack(micTrack, false)
+        }
+        micTrack?.setEnabled(true)
+        remoteAudio?.setEnabled(true)
+        routeToSpeaker(true)
+    }
+
+    override fun setMicrophoneMuted(muted: Boolean) { micTrack?.setEnabled(!muted) }
+
+    override fun setRemoteAudioMuted(muted: Boolean) { remoteAudio?.setEnabled(!muted) }
+
+    override fun stopVoiceCall() {
+        micTrack?.setEnabled(false)
+        remoteAudio?.setEnabled(false)
+        routeToSpeaker(false)
+    }
+
+    // A call plays through the loudspeaker, not the earpiece; the phone's audio is put back afterwards.
+    private fun routeToSpeaker(on: Boolean) {
+        val audio = appContextOrNull()?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (on) {
+            if (savedMode == null) {
+                savedMode = audio.mode
+                savedSpeaker = audio.isSpeakerphoneOn
+            }
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            useSpeaker(audio, true)
+        } else {
+            savedMode?.let { audio.mode = it }
+            savedSpeaker?.let { useSpeaker(audio, it) }
+            savedMode = null
+            savedSpeaker = null
+        }
+    }
+
+    // setCommunicationDevice replaces the speakerphone switch on Android 12+; older versions and failures use the old call.
+    @Suppress("DEPRECATION")
+    private fun useSpeaker(audio: AudioManager, on: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val done = runCatching {
+                if (on) {
+                    val speaker = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    speaker != null && audio.setCommunicationDevice(speaker)
+                } else {
+                    audio.clearCommunicationDevice()
+                    true
+                }
+            }.getOrDefault(false)
+            if (done) return
+        }
+        audio.isSpeakerphoneOn = on
     }
 
     override fun close() {
+        stopVoiceCall()
         videoTrack.value = null
         _connectionState.value = RtcConnectionState.CLOSED
         runCatching { pc.close() }
         runCatching { pc.dispose() }
+        runCatching { micTrack?.dispose() }
+        runCatching { micSource?.dispose() }
     }
 
     private inner class Observer : PeerConnection.Observer {
@@ -126,6 +246,11 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
 
         override fun onTrack(transceiver: RtpTransceiver) {
             (transceiver.receiver.track() as? VideoTrack)?.let { videoTrack.value = it }
+            // Robot audio stays silent until a call starts.
+            (transceiver.receiver.track() as? AudioTrack)?.let {
+                remoteAudio = it
+                it.setEnabled(false)
+            }
         }
 
         override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
@@ -157,9 +282,42 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
     }
 }
 
+private fun codecRank(codec: RtpCapabilities.CodecCapability, compact: Boolean): Int? {
+    val name = codec.name.lowercase()
+    if (codec.kind == MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO) {
+        if (codec.clockRate != 48000) return null
+        return when (name) {
+            "opus" -> if (codec.numChannels == 2) 0 else null
+            "red" -> if (!compact && codec.numChannels == 2) 1 else null
+            "telephone-event" -> if (!compact) 2 else null
+            else -> null
+        }
+    }
+    if (codec.clockRate != 90000) return null
+    return when (name) {
+        "h264" -> {
+            if (codec.parameters["packetization-mode"] != "1") return null
+            val profile = codec.parameters["profile-level-id"]?.lowercase().orEmpty()
+            when {
+                profile.startsWith("640c") && !compact -> 0
+                profile.startsWith("42e0") -> 1
+                else -> null
+            }
+        }
+        "vp8" -> if (!compact) 2 else null
+        "vp9" -> if (!compact && (codec.parameters["profile-id"] ?: "0") == "0") 3 else null
+        "av1" -> if (!compact && (codec.parameters["profile"] ?: "0") == "0") 4 else null
+        "red" -> if (!compact) 5 else null
+        "ulpfec" -> if (!compact) 6 else null
+        "rtx" -> 7
+        else -> null
+    }
+}
+
 private abstract class SdpObserverAdapter : SdpObserver {
     override fun onCreateSuccess(desc: SessionDescription) {}
     override fun onSetSuccess() {}
     override fun onCreateFailure(error: String?) {}
     override fun onSetFailure(error: String?) {}
 }
+

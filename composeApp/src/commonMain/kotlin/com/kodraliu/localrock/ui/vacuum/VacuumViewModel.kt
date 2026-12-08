@@ -30,6 +30,9 @@ import com.kodraliu.localrock.shared.vacuum.VoicePack
 import com.kodraliu.localrock.shared.vacuum.VoicePackListState
 import com.kodraliu.localrock.shared.vacuum.isVoiceAssistantSupported
 import com.kodraliu.localrock.shared.vacuum.parseVoicePackList
+import com.kodraliu.localrock.shared.vacuum.VacuumStatus
+import com.kodraliu.localrock.shared.vacuum.CleanProgress
+import com.kodraliu.localrock.shared.vacuum.toCleanProgress
 import com.kodraliu.localrock.shared.vacuum.VacuumErrorCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
 import com.kodraliu.localrock.shared.vacuum.isMatterSupported
@@ -139,6 +142,11 @@ class VacuumViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, buildCapabilities(modelName, device.featureSet, serverFeatureSet, null))
     val status = repository.status
 
+    /** The status projected into a job progress: live in the detail screen, through breaks included. */
+    val cleanProgress: StateFlow<CleanProgress> = repository.status
+        .map { it.toCleanProgress() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, VacuumStatus().toCleanProgress())
+
     private val errorBannerKey = "robot-error-${device.duid}"
 
     private val _busy = MutableStateFlow(false)
@@ -199,6 +207,9 @@ class VacuumViewModel(
             container.appSettings.setMap3DTilt(device.duid, _map3DTilt.value)
         }
     }
+
+    val videoEnabled = container.appSettings.videoEnabled
+    fun setVideoEnabled(value: Boolean) = container.appSettings.setVideoEnabled(value)
 
     private val _map3D = MutableStateFlow(container.appSettings.map3D(device.duid))
     val map3D: StateFlow<Boolean> = _map3D.asStateFlow()

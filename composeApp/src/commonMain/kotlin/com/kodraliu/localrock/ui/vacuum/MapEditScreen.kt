@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import com.kodraliu.localrock.ui.exceptBottom
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Chair
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.HorizontalRule
@@ -114,9 +115,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import com.kodraliu.localrock.shared.vacuum.MAX_RESTRICTION_VERTICES
+import com.kodraliu.localrock.shared.vacuum.FurnitureSupport
 import com.kodraliu.localrock.shared.vacuum.UnsupportedMapEditException
 import com.kodraliu.localrock.shared.vacuum.advertisedUnsupportedMapEdits
 import com.kodraliu.localrock.shared.vacuum.mapIndexBlocker
+import com.kodraliu.localrock.shared.vacuum.mapSwitchedBlocker
 import com.kodraliu.localrock.shared.vacuum.restrictionSaveBlocker
 import com.kodraliu.localrock.shared.vacuum.restrictionsMatch
 import com.kodraliu.localrock.shared.vacuum.thresholdStrip
@@ -130,6 +133,7 @@ import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
 import com.kodraliu.localrock.shared.vacuum.map.ZoneKind
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -201,11 +205,23 @@ fun MapEditScreen(
     viewModel: VacuumViewModel,
     onBack: () -> Unit,
 ) {
+    var furnitureOpen by remember { mutableStateOf(false) }
     val repository = viewModel.repository
+    val furnitureSupport by repository.furnitureSupport.collectAsState()
+    var furnitureChecking by remember { mutableStateOf(true) }
+    var furnitureCheckAttempt by remember { mutableStateOf(0) }
+    LaunchedEffect(repository, furnitureCheckAttempt) {
+        furnitureChecking = true
+        try { repository.fetchFurnitureSupport() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The repository leaves support unknown on a failed read. */ }
+        finally { furnitureChecking = false }
+    }
     val parsedMap by repository.parsedMap.collectAsState()
     val status by repository.status.collectAsState()
     val floorMaps by repository.floorMaps.collectAsState()
     val floorMapsLoaded by repository.floorMapsLoaded.collectAsState()
+    val floorSwitchLoading by repository.floorSwitchLoading.collectAsState()
     val unsupportedMapEdits by repository.unsupportedMapEdits.collectAsState()
     val robotFeatureSet by repository.robotFeatureSet.collectAsState()
     val robotNewFeatureInfo by repository.robotNewFeatureInfo.collectAsState()
@@ -252,7 +268,7 @@ fun MapEditScreen(
     }
 
     val pm = parsedMap
-    val blockedReason = repository.editBlockedReason(pm, status.state)
+    val blockedReason = repository.editBlockedReason(pm, status.state, floorSwitchLoading)
     // Kinds the robot's flags say it can't store, plus any it refused while saving.
     val unsupportedKinds = unsupportedMapEdits + advertisedUnsupportedMapEdits(
         robotNewFeatureInfo,
@@ -260,14 +276,18 @@ fun MapEditScreen(
         mapHasCarpets = pm?.carpetAreas?.isNotEmpty() == true,
         mapHasThresholds = pm?.thresholds?.isNotEmpty() == true,
     )
-    val mapIndex = saveMapIndex(floorMaps)
+    val mapIndex = saveMapIndex(floorMaps, status.loadedMapFlag)
+    // The map the edits belong to: follows the robot until the first edit, then stays put like the
+    // shapes do, so a map the robot loads mid-edit can't receive this map's zones.
+    var editedMapIndex by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(mapIndex, dirty) { if (!dirty) editedMapIndex = mapIndex }
     // Carpets and thresholds only need the map index; no-go zones and walls also need save_map to
     // be safe on this map.
     // Until the robot's map list arrives nothing is blocked for drawing; only Save waits for it.
     val indexBlocker = when {
         !floorMapsLoaded -> null
         floorMaps.isEmpty() -> "The robot has no saved map yet. Map edits need a saved map."
-        else -> mapIndexBlocker(mapIndex)
+        else -> mapIndexBlocker(mapIndex) ?: mapSwitchedBlocker(editedMapIndex.takeIf { dirty }, mapIndex)
     }
     val saveBlocker = if (floorMapsLoaded) pm?.let { restrictionSaveBlocker(it, mapIndex) } else null
     val restrictionsChanged = pm != null &&
@@ -300,6 +320,17 @@ fun MapEditScreen(
     }
     // System back and the back gesture must not silently drop unsaved zone and wall edits.
     BackHandler(enabled = dirty && !showDiscardConfirm) { showDiscardConfirm = true }
+
+    // Keep the parent's editor state above this branch, including its pan and zoom.
+    if (furnitureOpen) {
+        FurnitureEditScreen(viewModel,
+            onBack = { furnitureOpen = false },
+            onSaved = {
+                furnitureOpen = false
+                notice = Notice("Saved. The robot's map shows your furniture.", isError = false)
+            })
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -479,14 +510,19 @@ fun MapEditScreen(
                     EditMode.RESTRICTIONS -> {
                         val sel = selection
                         if (sel == null) {
-                            ToolDock(
-                                toolEnabled = ::toolEnabled,
-                                onAdd = ::addShape,
-                                vertices = vertices,
+                            ToolDock(toolEnabled = ::toolEnabled, onAdd = ::addShape, vertices = vertices,
                                 note = unsupportedMapEditNote(unsupportedKinds),
                                 unsupportedReason = ::unsupportedReason,
                                 onUnsupported = { notice = Notice(it, isError = false) },
-                            )
+                                furnitureVisible = furnitureSupport == FurnitureSupport.SUPPORTED,
+                                furnitureEnabled = editable && !dirty && !furnitureChecking &&
+                                    furnitureSupport == FurnitureSupport.SUPPORTED,
+                                furnitureSupportMessage = if (furnitureChecking) "Checking furniture support…"
+                                    else if (furnitureSupport == FurnitureSupport.UNKNOWN) furnitureSupport.blockedReason
+                                    else null,
+                                onRetryFurniture = if (!furnitureChecking && furnitureSupport == FurnitureSupport.UNKNOWN)
+                                    ({ furnitureCheckAttempt++ }) else null,
+                                onFurniture = { furnitureOpen = true })
                         } else {
                             val selectedZone = (sel as? Selection.Zone)?.let { zones.getOrNull(it.index) }
                             val kind = selectedZone?.kind
@@ -539,7 +575,7 @@ fun MapEditScreen(
                     val savedWalls = walls
                     runEdit("Saved. The robot's map shows the changes.") {
                         try {
-                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips)
+                            repository.saveMapEdits(noGoZones, savedWalls, carpetAreas, thresholdStrips, editedMapIndex = editedMapIndex)
                         } catch (e: UnsupportedMapEditException) {
                             // The rest is saved and read back; showing the robot's map again drops
                             // the shapes it can't store.
@@ -981,7 +1017,7 @@ private fun EditorCanvas(
  * what is visible.
  */
 @Stable
-private class MapViewport {
+internal class MapViewport {
     var scale by mutableStateOf(1f)
     var offset by mutableStateOf(Offset.Zero)
     /** Size of the whole map view on screen. */
@@ -1073,14 +1109,11 @@ private val TOOL_SPECS = listOf(
  * the dock doubles as the map's key.
  */
 @Composable
-private fun ToolDock(
-    toolEnabled: (Tool) -> Boolean,
-    onAdd: (Tool) -> Unit,
-    vertices: Int,
-    note: String? = null,
-    unsupportedReason: (Tool) -> String? = { null },
-    onUnsupported: (String) -> Unit = {},
-) {
+private fun ToolDock(toolEnabled: (Tool) -> Boolean, onAdd: (Tool) -> Unit, vertices: Int,
+    furnitureVisible: Boolean, furnitureEnabled: Boolean, furnitureSupportMessage: String?,
+    onRetryFurniture: (() -> Unit)?,
+    onFurniture: () -> Unit, note: String? = null,
+    unsupportedReason: (Tool) -> String? = { null }, onUnsupported: (String) -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Add to map", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -1102,6 +1135,20 @@ private fun ToolDock(
                 )
             }
         }
+        if (furnitureVisible) Text("Furniture editing requires a single saved map and is limited to the first map.",
+            style = MaterialTheme.typography.bodySmall)
+        if (furnitureVisible) Row(Modifier.fillMaxWidth()) {
+            ToolTile(label = "Furniture", icon = Icons.Default.Chair, color = MaterialTheme.colorScheme.primary,
+                enabled = furnitureEnabled, onClickLabel = "Edit furniture", onClick = onFurniture)
+        }
+        if (furnitureSupportMessage != null) {
+            Text(furnitureSupportMessage,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (onRetryFurniture != null) TextButton(onClick = onRetryFurniture) { Text("Retry furniture check") }
+        } else if (furnitureVisible && !furnitureEnabled && TOOL_SPECS.any { toolEnabled(it.tool) }) {
+            Text("Save or discard your map changes before editing furniture.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (note != null) {
             Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -1110,29 +1157,30 @@ private fun ToolDock(
 
 @Composable
 private fun ToolTile(spec: ToolSpec, enabled: Boolean, onClick: () -> Unit, explainOnly: Boolean = false) {
+    ToolTile(spec.label, spec.icon, spec.color, enabled, if (explainOnly) "Why ${spec.label.lowercase()} is unavailable" else "Add ${spec.label.lowercase()}", onClick, explainOnly)
+}
+
+@Composable
+private fun ToolTile(label: String, icon: ImageVector, color: Color, enabled: Boolean,
+    onClickLabel: String, onClick: () -> Unit, explainOnly: Boolean = false) {
     val alpha = if (enabled) 1f else 0.38f
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable(
-                enabled = enabled || explainOnly,
-                role = Role.Button,
-                onClickLabel = if (explainOnly) "Why ${spec.label.lowercase()} is unavailable" else "Add ${spec.label.lowercase()}",
-                onClick = onClick,
-            )
+            .clickable(enabled = enabled || explainOnly, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
             .widthIn(min = 72.dp)
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
         Box(
-            Modifier.size(52.dp).clip(CircleShape).background(spec.color.copy(alpha = 0.18f * alpha)),
+            Modifier.size(52.dp).clip(CircleShape).background(color.copy(alpha = 0.18f * alpha)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(spec.icon, contentDescription = null, tint = spec.color.copy(alpha = alpha), modifier = Modifier.size(26.dp))
+            Icon(icon, contentDescription = null, tint = color.copy(alpha = alpha), modifier = Modifier.size(26.dp))
         }
         Text(
-            spec.label,
+            label,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
         )
