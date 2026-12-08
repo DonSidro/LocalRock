@@ -70,7 +70,7 @@ class PatrolCipherTest {
         val data = decryptOfficialBody(raw.header, raw.body, keys)
         val thumbs = parsePatrolThumbnails(data)
         assertEquals(1, thumbs.size)
-        assertContentEquals(png, thumbs[0].png)
+        assertContentEquals(png, thumbs[0].image)
         assertEquals(29950, thumbs[0].x)
     }
 

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/DonSidro/LocalRock/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DonSidro/LocalRock?label=release&color=2ea44f"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/DonSidro/LocalRock?color=blue"></a>
-  <img alt="Platforms: Android and iOS" src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-lightgrey">
+  <img alt="Platforms: Android, iOS and Web" src="https://img.shields.io/badge/platform-Android%20%7C%20iOS%20%7C%20Web-lightgrey">
   <a href="https://kotlinlang.org/docs/multiplatform.html"><img alt="Kotlin 2.3.21" src="https://img.shields.io/badge/Kotlin-2.3.21-7F52FF?logo=kotlin&logoColor=white"></a>
   <a href="https://www.jetbrains.com/compose-multiplatform/"><img alt="Compose Multiplatform 1.10.3" src="https://img.shields.io/badge/Compose%20Multiplatform-1.10.3-4285F4?logo=jetpackcompose&logoColor=white"></a>
   <br>
@@ -35,6 +35,9 @@ LocalRock is a [Kotlin Multiplatform](https://kotlinlang.org/docs/multiplatform.
   </td>
 </tr></table>
 
+> [!TIP]
+> **New: [LocalRock Web](https://github.com/DonSidro/LocalRock-Web)** — the same controls in a desktop or phone browser, self‑hosted next to your server (Docker image available). See [Web version](#web-version).
+
 > [!IMPORTANT]
 > **Not affiliated with, endorsed by, or sponsored by Roborock.** All product names and trademarks are the property of their respective owners. This is an independent, community project.
 
@@ -45,6 +48,7 @@ LocalRock is a [Kotlin Multiplatform](https://kotlinlang.org/docs/multiplatform.
 - [Why LocalRock](#why-localrock)
 - [Features](#features)
   - [Features that need a newer server](#features-that-need-a-newer-server)
+- [Web version](#web-version)
 - [Screenshots](#screenshots)
 - [How it works](#how-it-works)
   - [Camera live view](#camera-live-view)
@@ -89,7 +93,7 @@ The app implements the Roborock protocol (Hawk‑signed REST + MQTT‑over‑TLS
 - **Room cleaning** — pick rooms in the order they should be cleaned, with real names pulled from your home data, and set a default cleaning order for a full clean
 - **Pin & Go** — send the robot to a point on the map
 - **Remote control** — manually drive the vacuum
-- **Video (experimental)** — live camera view with driving and Pin & Go on the S7 MaxV, and two‑way audio on iPhone; off by default, see [Camera live view](#camera-live-view)
+- **Video (experimental)** — live camera view with driving and Pin & Go on the S7 MaxV, and two‑way audio; off by default, see [Camera live view](#camera-live-view)
 - **Map editor** — draw no‑go zones, invisible walls, carpets (including round ones) and thresholds; pick a room type or give a room a custom name; split and merge rooms; set floor types
 - **Furniture** — on robots that report furniture support, see the furniture on the map and add, move and remove it (robots with one saved map)
 - **Map management** — rename and delete maps, back up and restore a map, and send the robot out to map the home again (for example after moving the dock)
@@ -120,6 +124,26 @@ Some features rely on server changes that are not in a released version of [`loc
 | Voice language packs | [#261](https://github.com/Python-roborock/local_roborock_server/pull/261) | The Language page says "Voice packs unavailable"; the rest of Voice Assistant works |
 | Matter on a locally paired robot | [#252](https://github.com/Python-roborock/local_roborock_server/pull/252) | The robot can't get a Matter setup code |
 | Firmware check and install | [#255](https://github.com/Python-roborock/local_roborock_server/pull/255), with the install option turned on | No update is found, and Update says the server's install option is needed |
+
+---
+
+## Web version
+
+[**LocalRock Web**](https://github.com/DonSidro/LocalRock-Web) brings LocalRock to the browser. It is a small Node.js server plus a web page: the server signs in to your `local_roborock_server`, keeps one MQTT connection to the robots and runs the same protocol, map decoding and robot commands, ported from this app's shared Kotlin code. The page works in a desktop browser and on a phone.
+
+- **Same features as the app** — live map with 2D/3D views, room, zone and Pin & Go cleaning, map and furniture editor, schedules, dock and robot settings, maintenance, history, experimental camera live view and Add vacuum.
+- **Made for a big screen** — a sidebar with every robot, a workspace per robot with tabs you can bookmark, and keyboard shortcuts.
+- **Self‑hosted** — run it with Node.js 20+, or with the ready‑made Docker image (amd64, arm64, arm/v7) on a home server, NAS or Raspberry Pi.
+
+```bash
+docker run -d --name localrock-web --restart unless-stopped \
+  -p 8080:8080 \
+  -e LOCALROCK_PASSWORD=choose-a-long-password \
+  -v localrock-data:/app/data \
+  ghcr.io/donsidro/localrock-web:latest
+```
+
+Then open `http://<that computer's address>:8080`. Full setup, Compose and configuration are in the [LocalRock Web README](https://github.com/DonSidro/LocalRock-Web#readme).
 
 ---
 
@@ -167,7 +191,7 @@ The app is **local‑only by design**: there is no Roborock‑cloud login, no se
 > [!NOTE]
 > Video is **experimental and off by default**. Turn on **Settings → Experimental video** on the robot's settings page to show it.
 
-- **S7 MaxV** (`roborock.vacuum.a27`) is the tested model: live video, driving, Pin & Go and, on iPhone, two‑way audio calls.
+- **S7 MaxV** (`roborock.vacuum.a27`) is the tested model: live video, driving, Pin & Go and two‑way audio calls.
 - Nine other models with Roborock remote viewing can try video and audio under a per‑visit testing opt‑in; driving stays off on them. The list is in [docs/camera-live-view.md](docs/camera-live-view.md).
 - Remote viewing must have been activated in the official Roborock app **before** the robot moved to the local server. Keep your existing camera PIN or pattern.
 - The robot, phone and server must all reach your server's **TURN** endpoint, and the server needs its camera support.
@@ -285,7 +309,7 @@ tests/                  # protocol/contract fixtures & tests
 | RSA (onboarding crypto) | Yes | Yes |
 | Phone Wi‑Fi pairing (Add vacuum) | Yes | Yes |
 
-**Map editor note:** saving zones, walls, carpets and thresholds is currently limited to robots with a **single saved map**; on a multi‑level robot those tools are disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet.
+**Map editor note:** on a multi‑level robot, zones, walls, carpets and thresholds are saved to the map the robot has **loaded**. To edit another floor, load it under Maps first. If the robot doesn't report which map is loaded, those tools stay disabled and the editor says so. Room edits and map management are not affected. No‑mop zones are not editable yet.
 
 **Camera live view note:** off by default on both platforms — see [Camera live view](#camera-live-view).
 
@@ -334,7 +358,7 @@ cd LocalRock
 - Each install generates a unique client id, so multiple devices should coexist. If you built an older revision, update — this was fixed by folding a per‑install id into the MQTT client id.
 
 **The map editor's zone tools are greyed out**
-- Saving zones, walls, carpets and thresholds is only supported on robots with a single saved map for now.
+- On a robot with several maps, the editor needs the robot to report which map is loaded. Load the map you want to edit under **Maps** and open the editor again.
 
 **There is no camera button**
 - Turn on **Settings → Experimental video**. The button only shows on the models listed in [Camera live view](#camera-live-view).

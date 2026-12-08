@@ -114,6 +114,7 @@ import com.kodraliu.localrock.shared.vacuum.choiceLabelFor
 import com.kodraliu.localrock.shared.vacuum.CleanRecord
 import com.kodraliu.localrock.shared.vacuum.CleanTimelineLabels
 import com.kodraliu.localrock.shared.vacuum.CleanTimelineStep
+import com.kodraliu.localrock.shared.vacuum.carpetModeChoices
 import com.kodraliu.localrock.shared.vacuum.carpetModeOptions
 import com.kodraliu.localrock.shared.vacuum.CleanSummary
 import com.kodraliu.localrock.shared.vacuum.PatrolThumbnail
@@ -255,7 +256,7 @@ fun VacuumSettingsScreen(
             }),
         )
         SettingsRoute.Carpet -> CarpetScreen(
-            carpetMode = robotSettings.carpetMode,
+            settings = robotSettings,
             features = betaFeatures.inSection(FeatureSection.CARPET),
             onCarpetModeChange = { mode -> viewModel.report { it.setCarpetMode(mode) } },
             onToggle = { id, on -> viewModel.report { it.setBetaFeature(id, on) } },
@@ -1869,14 +1870,15 @@ private fun FeatureSectionScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CarpetScreen(
-    carpetMode: Int,
+    settings: RobotSettings,
     features: List<BetaFeatureState>,
     onCarpetModeChange: (Int) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     var showDialog by remember { mutableStateOf(false) }
-    val options = carpetModeOptions(carpetMode)
+    val carpetMode = settings.carpetMode
+    val options = carpetModeOptions(carpetMode, settings.carpetDynamicLiftSeen)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1904,9 +1906,9 @@ private fun CarpetScreen(
         }
     }
     if (showDialog) {
-        SimplePickerDialog(
+        ChoicePickerDialog(
             title = "Carpet mode",
-            options = options,
+            choices = carpetModeChoices(settings),
             selected = carpetMode,
             onSelect = { onCarpetModeChange(it); showDialog = false },
             onDismiss = { showDialog = false },
