@@ -96,6 +96,10 @@ private val DOCK_WORK_STATES = setOf(VacuumStateCodes.WASHING_MOP, VacuumStateCo
 /** in_cleaning 4 is a paused quick mapping run. */
 private const val IN_CLEANING_MAPPING = 4
 
+/** The camera button shows only with the Experimental video switch on, a platform that can play it and a supported model. */
+internal fun cameraEntryAvailable(videoEnabled: Boolean, liveViewSupported: Boolean, modelSupported: Boolean): Boolean =
+    videoEnabled && liveViewSupported && modelSupported
+
 internal enum class StartAction { CLEAN, PAUSE, RESUME }
 
 /** True while the dock works partway through a job; Pause then explains instead of sending app_pause. */

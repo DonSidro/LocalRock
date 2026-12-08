@@ -56,9 +56,11 @@ import com.kodraliu.localrock.shared.vacuum.WaterBoxMode
 import com.kodraliu.localrock.shared.vacuum.appStartContinue
 import com.kodraliu.localrock.shared.vacuum.appStopCollectDust
 import com.kodraliu.localrock.shared.vacuum.isCustomizeModeSet
+import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.visibleMainTabs
+import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
 import com.kodraliu.localrock.ui.navigation.VacuumSettingsDock
 import com.kodraliu.localrock.ui.navigation.VacuumSettingsFloor
@@ -79,6 +81,7 @@ fun VacuumDetailScreen(
     onZoneClean: () -> Unit,
     onMapEdit: () -> Unit,
     onHistory: () -> Unit,
+    onCamera: () -> Unit = {},
     onNavigate: ((Any) -> Unit)? = null,
 ) {
     val status by viewModel.status.collectAsState()
@@ -108,6 +111,8 @@ fun VacuumDetailScreen(
     val mopMode by viewModel.repository.mopMode.collectAsState()
     val roomCleanModes by viewModel.repository.roomCleanModes.collectAsState()
     val routines by viewModel.routines.collectAsState()
+    val videoEnabled by viewModel.videoEnabled.collectAsState()
+    val showCamera = cameraEntryAvailable(videoEnabled, liveViewSupported, experimentalCameraSupported(viewModel.modelName))
     var selectedRoomIds by remember { mutableStateOf(emptyList<Int>()) }
 
     var sessionRoomIds by remember { mutableStateOf(emptyList<Int>()) }
@@ -448,9 +453,11 @@ fun VacuumDetailScreen(
             DeviceTopBar(
                 deviceName = deviceName,
                 status = status,
+                showCamera = showCamera,
                 mapReady = liveMap != null,
                 showPetSearch = capabilities.petSearch,
                 onBack = onBack,
+                onCamera = onCamera,
                 onMap = openManageMaps,
                 onSettings = onSettings,
                 onPetSearch = {
