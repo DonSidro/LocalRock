@@ -189,6 +189,7 @@ import com.kodraliu.localrock.shared.vacuum.washFrequencyLabel
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
 import com.kodraliu.localrock.shared.vacuum.modelSubtitle
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import com.kodraliu.localrock.ui.AppColors
@@ -2699,30 +2700,97 @@ private fun SavedMapPreview(label: String, map: ParsedMap?, failed: Boolean, mod
     }
 }
 
+/**
+ * The [MapView] matching [SavedMapImage]'s cropped and centred floor plan, so obstacle badges and tap
+ * hit-testing go through the exact same [drawObstacles] and [obstacleAt] path as the live map.
+ */
+internal fun savedMapView(
+    bounds: MapContentBounds,
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    canvasW: Float,
+    canvasH: Float,
+    rotationDegrees: Int,
+): MapView {
+    val usable = bounds.isUsable
+    val srcLeft = (if (usable) bounds.left * bitmapWidth else 0f).toInt()
+    val srcTop = (if (usable) bounds.top * bitmapHeight else 0f).toInt()
+    val srcW = (if (usable) bounds.width * bitmapWidth else bitmapWidth.toFloat()).toInt().coerceAtLeast(1)
+    val srcH = (if (usable) bounds.height * bitmapHeight else bitmapHeight.toFloat()).toInt().coerceAtLeast(1)
+    val sideways = rotationDegrees % 180 != 0
+    val scale = minOf(
+        canvasW / (if (sideways) srcH else srcW).toFloat(),
+        canvasH / (if (sideways) srcW else srcH).toFloat(),
+    )
+    return MapView(
+        canvasW = canvasW,
+        canvasH = canvasH,
+        centerX = srcLeft + srcW / 2f,
+        centerY = srcTop + srcH / 2f,
+        k = scale,
+        pan = Offset.Zero,
+        yawDegrees = rotationDegrees.toFloat(),
+        squash = 1f,
+    )
+}
+
 /** The floor plan of [map], cut to the part that holds floor and fitted into the space. */
 @Composable
-internal fun SavedMapImage(map: ParsedMap, modifier: Modifier = Modifier, rotationDegrees: Int = 0) {
+internal fun SavedMapImage(
+    map: ParsedMap,
+    modifier: Modifier = Modifier,
+    rotationDegrees: Int = 0,
+    showObstacles: Boolean = false,
+    onObstacleTap: ((MapObstacle) -> Unit)? = null,
+) {
     val bitmap = rememberMapBitmap(map)
     val bounds = remember(map) { map.contentBoundsNorm() }
-    Canvas(modifier) {
+    val obstacleIcons = if (showObstacles) rememberObstacleIcons() else emptyMap()
+    val cellScale = bitmap.width / map.width.coerceAtLeast(1).toFloat()
+    val currentOnObstacleTap by rememberUpdatedState(onObstacleTap)
+    val hasObstacles = remember(map, showObstacles) {
+        showObstacles && map.obstacles.any { !map.isErasedMm(it.x, it.y) }
+    }
+    val tapMod = if (hasObstacles && onObstacleTap != null) {
+        modifier.pointerInput(map, bounds, bitmap.width, bitmap.height, rotationDegrees) {
+            detectTapGestures { tap ->
+                val view = savedMapView(
+                    bounds, bitmap.width, bitmap.height,
+                    size.width.toFloat(), size.height.toFloat(), rotationDegrees,
+                )
+                map.obstacleAt(tap, view, cellScale, 20.dp.toPx())
+                    ?.let { currentOnObstacleTap?.invoke(it) }
+            }
+        }
+    } else {
+        modifier
+    }
+    Canvas(tapMod) {
         val usable = bounds.isUsable
-        val srcLeft = if (usable) bounds.left * bitmap.width else 0f
-        val srcTop = if (usable) bounds.top * bitmap.height else 0f
-        val srcW = (if (usable) bounds.width * bitmap.width else bitmap.width.toFloat()).coerceAtLeast(1f)
-        val srcH = (if (usable) bounds.height * bitmap.height else bitmap.height.toFloat()).coerceAtLeast(1f)
+        val srcLeft = (if (usable) bounds.left * bitmap.width else 0f).toInt()
+        val srcTop = (if (usable) bounds.top * bitmap.height else 0f).toInt()
+        val srcW = (if (usable) bounds.width * bitmap.width else bitmap.width.toFloat()).toInt().coerceAtLeast(1)
+        val srcH = (if (usable) bounds.height * bitmap.height else bitmap.height.toFloat()).toInt().coerceAtLeast(1)
         val sideways = rotationDegrees % 180 != 0
-        val scale = minOf(size.width / (if (sideways) srcH else srcW), size.height / (if (sideways) srcW else srcH))
+        val scale = minOf(
+            size.width / (if (sideways) srcH else srcW).toFloat(),
+            size.height / (if (sideways) srcW else srcH).toFloat(),
+        )
         val dstW = srcW * scale
         val dstH = srcH * scale
         rotate(rotationDegrees.toFloat()) {
             drawImage(
                 image = bitmap,
-                srcOffset = IntOffset(srcLeft.toInt(), srcTop.toInt()),
-                srcSize = IntSize(srcW.toInt(), srcH.toInt()),
+                srcOffset = IntOffset(srcLeft, srcTop),
+                srcSize = IntSize(srcW, srcH),
                 dstOffset = IntOffset(((size.width - dstW) / 2).toInt(), ((size.height - dstH) / 2).toInt()),
                 dstSize = IntSize(dstW.toInt(), dstH.toInt()),
                 filterQuality = FilterQuality.Low,
             )
+        }
+        if (hasObstacles) {
+            val view = savedMapView(bounds, bitmap.width, bitmap.height, size.width, size.height, rotationDegrees)
+            drawObstacles(map, view, cellScale, obstacleIcons)
         }
     }
 }

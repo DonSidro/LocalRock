@@ -2,6 +2,7 @@ package com.kodraliu.localrock.ui.vacuum
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import kotlin.math.abs
@@ -176,5 +177,28 @@ class MapViewTest {
         val labels = listOf(RoomLabelHit(16, Rect(at.x - 40f, at.y - 10f, at.x + 40f, at.y + 10f)))
         assertEquals(16, roomAtLabel(at, labels))
         assertNull(roomAtLabel(Offset(at.x + 200f, at.y), labels))
+    }
+
+    @Test
+    fun saved_map_view_places_and_hits_obstacles_through_shared_obstacleAt_at_every_rotation() {
+        val obstacle = MapObstacle(x = 150, y = 250, type = 3, confidence = 0.9f, photoId = "p1", ignored = false)
+        val map = ParsedMap(
+            width = 10,
+            height = 10,
+            grid = ByteArray(100) { 16 },
+            rooms = listOf(ParsedMapRoom(16, "Room")),
+            resolution = 0.05f,
+            obstacles = listOf(obstacle),
+        )
+        val bounds = map.contentBoundsNorm()
+        val bitmapW = 40
+        val bitmapH = 40
+        val cellScale = bitmapW / map.width.toFloat()
+        for (rot in listOf(0, 90, 180, 270)) {
+            val view = savedMapView(bounds, bitmapW, bitmapH, canvasW = 300f, canvasH = 300f, rotationDegrees = rot)
+            val drawnAt = map.obstacleOnScreen(obstacle, view, cellScale)
+            assertEquals(obstacle, map.obstacleAt(drawnAt, view, cellScale, reachPx = 20f), "rot=$rot")
+            assertNull(map.obstacleAt(drawnAt + Offset(40f, 40f), view, cellScale, reachPx = 20f), "rot=$rot miss")
+        }
     }
 }
