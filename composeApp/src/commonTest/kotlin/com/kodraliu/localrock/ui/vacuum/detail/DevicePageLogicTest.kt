@@ -22,6 +22,32 @@ import com.kodraliu.localrock.ui.strings.DeviceStrings as D
 class DevicePageLogicTest {
 
     @Test
+    fun stop_shows_whenever_a_job_is_open_even_on_the_dock() {
+        assertFalse(stopVisible(S.CHARGING, 0))
+        assertFalse(stopVisible(S.IDLE, null))
+        assertTrue(stopVisible(S.CLEANING, 1))
+        assertTrue(stopVisible(S.PAUSED, 0))
+        assertTrue(stopVisible(S.CHARGING, 1))
+        assertTrue(stopVisible(S.DRYING_MOP, 1))
+        assertTrue(stopVisible(S.UPDATING, 2))
+    }
+
+    @Test
+    fun elapsed_label_is_whole_minutes_or_nothing() {
+        assertNull(elapsedLabel(null))
+        assertNull(elapsedLabel(0))
+        assertEquals("25 min", elapsedLabel(1500))
+    }
+
+    @Test
+    fun camera_entry_needs_the_switch_the_platform_and_the_model() {
+        assertTrue(cameraEntryAvailable(true, true, true))
+        assertFalse(cameraEntryAvailable(false, true, true))
+        assertFalse(cameraEntryAvailable(true, false, true))
+        assertFalse(cameraEntryAvailable(true, true, false))
+    }
+
+    @Test
     fun start_button_follows_the_job() {
         assertEquals(StartAction.CLEAN, startAction(S.CHARGING, 0))
         assertEquals(StartAction.CLEAN, startAction(S.IDLE, 0))

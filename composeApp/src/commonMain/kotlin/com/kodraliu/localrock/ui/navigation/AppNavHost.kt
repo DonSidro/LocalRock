@@ -193,6 +193,7 @@ fun AppNavHost() {
                     onZoneClean = { navController.navigate(VacuumZoneClean) },
                     onMapEdit = { navController.navigate(VacuumManageMaps) },
                     onHistory = { navController.navigate(VacuumHistory) },
+                    onCamera = { navController.navigate(VacuumCamera) },
                     onNavigate = open,
                 )
             }

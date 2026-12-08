@@ -96,6 +96,10 @@ private val DOCK_WORK_STATES = setOf(VacuumStateCodes.WASHING_MOP, VacuumStateCo
 /** in_cleaning 4 is a paused quick mapping run. */
 private const val IN_CLEANING_MAPPING = 4
 
+/** The camera button shows only with the Experimental video switch on, a platform that can play it and a supported model. */
+internal fun cameraEntryAvailable(videoEnabled: Boolean, liveViewSupported: Boolean, modelSupported: Boolean): Boolean =
+    videoEnabled && liveViewSupported && modelSupported
+
 internal enum class StartAction { CLEAN, PAUSE, RESUME }
 
 /** True while the dock works partway through a job; Pause then explains instead of sending app_pause. */
@@ -123,6 +127,10 @@ internal fun startLabel(action: StartAction, inCleaning: Int?): String = when (a
 
 /** True while a job is open: the Stop control shows and mode changes ask first. */
 internal fun isTaskOpen(state: Int?, inCleaning: Int?): Boolean = startAction(state, inCleaning) != StartAction.CLEAN
+
+/** Stop shows for any open job, a paused robot, or in_cleaning set in any state, docked included (#170). */
+internal fun stopVisible(state: Int?, inCleaning: Int?): Boolean =
+    isTaskOpen(state, inCleaning) || state == VacuumStateCodes.PAUSED || (inCleaning ?: 0) != 0
 
 internal enum class DockAction { OPEN_SHEET, RETURN, STOP_RETURNING }
 

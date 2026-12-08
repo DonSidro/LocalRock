@@ -104,6 +104,7 @@ object SettingsStrings {
     const val CARPET_AVOID = "Avoid Carpet" // verified
     const val CARPET_CROSS = "Cross" // verified
     const val CARPET_VAC_AND_MOP = "Vac & Mop" // verified
+    const val CARPET_MODE_REFUSED = "This robot doesn't accept this mode" // from #163
     const val CARPET_DYNAMIC_LIFT = "Dynamic Lift" // verified
     const val CARPET_VACUUM_ONLY_DETAIL = "Suitable for low pile carpets or mats. When the mop mount is attached, the robot will lift the mopping module and vacuum the carpet." // verified
     const val CARPET_AVOID_DETAIL = "Suitable for low to medium pile carpets. The robot will avoid carpets altogether." // verified

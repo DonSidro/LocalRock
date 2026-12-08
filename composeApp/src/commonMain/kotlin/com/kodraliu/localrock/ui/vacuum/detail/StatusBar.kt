@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.ui.AppColors
+import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.VacuumStateCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumStatus
 import com.kodraliu.localrock.ui.strings.DeviceStrings
@@ -29,6 +30,7 @@ import com.kodraliu.localrock.ui.strings.DeviceStrings
 @Composable
 internal fun StatusBar(
     status: VacuumStatus,
+    cleanProgress: CleanProgress,
     lastCleanArea: Long?,
     onHistory: () -> Unit,
     modifier: Modifier = Modifier,
@@ -59,6 +61,11 @@ internal fun StatusBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                CleaningProgressBar(
+                    progress = cleanProgress,
+                    elapsedLabel = elapsedLabel(status.cleanTime),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
                 if (drying) {
                     Text(
                         dryingText(status.remainingDryTimeSec),
@@ -80,6 +87,10 @@ internal fun StatusBar(
     }
 }
 
+/** "25 min" for a running clean time, null when there is none. */
+internal fun elapsedLabel(cleanTimeSec: Long?): String? =
+    cleanTimeSec?.takeIf { it > 0 }?.let { DeviceStrings.fill(DeviceStrings.MINUTES, it / 60) }
+
 /** "12.3 m² so far · 25 min", in minutes as the official History shows time. */
 internal fun cleanDetailLine(areaMm2: Long?, cleanTimeSec: Long?, cleaningNow: Boolean): String {
     // clean_area is reported in mm²; show m² with one decimal.
@@ -87,7 +98,7 @@ internal fun cleanDetailLine(areaMm2: Long?, cleanTimeSec: Long?, cleaningNow: B
         val tenths = mm2 / 100_000
         "${tenths / 10}.${tenths % 10} m²"
     }
-    val time = cleanTimeSec?.takeIf { it > 0 }?.let { DeviceStrings.fill(DeviceStrings.MINUTES, it / 60) }
+    val time = elapsedLabel(cleanTimeSec)
     return buildList {
         if (area != null) add((if (cleaningNow) DeviceStrings.AREA_SO_FAR else DeviceStrings.AREA_LAST_CLEAN).replace("{area}", area))
         if (time != null) add(time)
