@@ -73,6 +73,17 @@ internal fun CameraVideoControls(
     val speakerVolume by voice.speakerVolume.collectAsState()
     val volumeBusy by voice.volumeBusy.collectAsState()
     val callsSupported = peer?.supportsVoiceCall == true
+    val captureSupported = peer?.supportsCapture == true
+    val recording by (peer?.isRecording ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val captureScope = rememberCoroutineScope()
+    var captureBusy by remember { mutableStateOf(false) }
+    var captureMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(captureMessage) {
+        if (captureMessage != null) {
+            delay(3_000)
+            captureMessage = null
+        }
+    }
     var steering by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var fillVideo by remember { mutableStateOf(true) }
@@ -194,6 +205,46 @@ internal fun CameraVideoControls(
                 Text(status.battery?.let {"$it%"} ?: "—%",Modifier.padding(horizontal=8.dp),color=Color.White)
                 Text(headline,Modifier.weight(1f),color=Color.White,textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis)
                 if (controlsVisible || !expanded) {
+                    if (captureSupported && ready) {
+                        IconButton(
+                            enabled = !captureBusy,
+                            onClick = {
+                                val p = peer ?: return@IconButton
+                                captureBusy = true
+                                captureScope.launch {
+                                    captureMessage = runCatching { p.captureSnapshot() }
+                                        .getOrElse { it.message ?: "Snapshot failed" }
+                                    captureBusy = false
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Default.PhotoCamera, "Take snapshot", tint = Color.White)
+                        }
+                        IconButton(
+                            enabled = !captureBusy,
+                            onClick = {
+                                val p = peer ?: return@IconButton
+                                captureBusy = true
+                                captureScope.launch {
+                                    captureMessage = runCatching {
+                                        if (recording) {
+                                            p.stopRecording() ?: "Recording too short to save"
+                                        } else {
+                                            p.startRecording()
+                                            "Recording started"
+                                        }
+                                    }.getOrElse { it.message ?: "Recording failed" }
+                                    captureBusy = false
+                                }
+                            },
+                        ) {
+                            Icon(
+                                if (recording) Icons.Default.StopCircle else Icons.Default.FiberManualRecord,
+                                if (recording) "Stop recording" else "Start recording",
+                                tint = if (recording) Color(0xffff5252) else Color.White,
+                            )
+                        }
+                    }
                     TextButton(onClick={motion.release();settings=true}) { Text("Options",color=Color.White) }
                 }
                 // Keep the exit reachable even after the driving overlays fade.
@@ -281,7 +332,7 @@ internal fun CameraVideoControls(
                 .windowInsetsPadding(overlayInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(bottom=12.dp))
         }
-        (error ?: callError ?: controlProgress)?.let {Text(it,Modifier.align(Alignment.TopCenter)
+        (error ?: callError ?: captureMessage ?: controlProgress)?.let {Text(it,Modifier.align(Alignment.TopCenter)
             .windowInsetsPadding(overlayInsets.only(WindowInsetsSides.Top)).padding(top=52.dp)
             .background(if (error != null || callError != null) Color(0xff5b2424) else Color(0xff242424))
             .padding(8.dp),color=Color.White)}

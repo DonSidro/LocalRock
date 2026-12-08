@@ -3,6 +3,7 @@ package com.kodraliu.localrock.shared.webrtc
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import com.kodraliu.localrock.shared.protocol.appContextOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,14 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
     override val connectionState: StateFlow<RtcConnectionState> = _connectionState
 
     val videoTrack = MutableStateFlow<VideoTrack?>(null)
+
+    private val _isRecording = MutableStateFlow(false)
+    override val isRecording: StateFlow<Boolean> = _isRecording
+    // Scoped MediaStore writes without WRITE_EXTERNAL_STORAGE require Android 10 (API 29) or newer.
+    override val supportsCapture: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    private val captureLock = Any()
+    private var activeRecorder: AndroidVideoRecorder? = null
+    private var closed: Boolean = false
 
     private var audioTransceiver: RtpTransceiver? = null
     private var micSource: AudioSource? = null
@@ -212,7 +221,7 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
     // setCommunicationDevice replaces the speakerphone switch on Android 12+; older versions and failures use the old call.
     @Suppress("DEPRECATION")
     private fun useSpeaker(audio: AudioManager, on: Boolean) {
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
+        if (Build.VERSION.SDK_INT >= 31) {
             val done = runCatching {
                 if (on) {
                     val speaker = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
@@ -227,7 +236,42 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
         audio.isSpeakerphoneOn = on
     }
 
+    override suspend fun captureSnapshot(): String {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Snapshot requires Android 10 or newer" }
+        val ctx = appContextOrNull() ?: throw RuntimeException("Android context not initialized")
+        val track = videoTrack.value ?: throw RuntimeException("Video stream is not ready")
+        return AndroidSnapshotCapture.capture(ctx, track)
+    }
+
+    override suspend fun startRecording() {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Recording requires Android 10 or newer" }
+        val ctx = appContextOrNull() ?: throw RuntimeException("Android context not initialized")
+        val track = videoTrack.value ?: throw RuntimeException("Video stream is not ready")
+        synchronized(captureLock) {
+            check(!closed) { "Video connection closed" }
+            if (activeRecorder != null) return
+            val rec = AndroidVideoRecorder(ctx, track)
+            rec.start()
+            activeRecorder = rec
+            _isRecording.value = true
+        }
+    }
+
+    override suspend fun stopRecording(): String? {
+        val rec = synchronized(captureLock) {
+            _isRecording.value = false
+            activeRecorder.also { activeRecorder = null }
+        } ?: return null
+        return rec.stopAndSave()
+    }
+
     override fun close() {
+        val rec = synchronized(captureLock) {
+            closed = true
+            _isRecording.value = false
+            activeRecorder.also { activeRecorder = null }
+        }
+        rec?.abort()
         stopVoiceCall()
         videoTrack.value = null
         _connectionState.value = RtcConnectionState.CLOSED
