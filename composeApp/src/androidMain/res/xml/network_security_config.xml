@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Since Android 7, apps trust only the system CAs unless they opt in. Many people run the local
+    server behind a reverse proxy with a certificate from their own CA, installed on the phone as a
+    user CA, so the app trusts those too. This covers both OkHttp (REST) and Paho (MQTT), which use
+    the platform's default trust manager. Cleartext stays off, as it is by default.
+-->
+<network-security-config>
+    <base-config>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

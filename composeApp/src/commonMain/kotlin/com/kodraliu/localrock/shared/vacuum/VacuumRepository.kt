@@ -114,9 +114,10 @@ class VacuumRepository(
     val robotFeatureSet: StateFlow<String?> = _robotFeatureSet
 
     private val _robotNewFeatureInfo = MutableStateFlow<Long?>(null)
-
-    /** The robot's `new_feature_info` number from the same answer; null until it has answered. */
     val robotNewFeatureInfo: StateFlow<Long?> = _robotNewFeatureInfo
+    private val _furnitureSupport = MutableStateFlow(FurnitureSupport.UNKNOWN)
+    val furnitureSupport: StateFlow<FurnitureSupport> = _furnitureSupport
+    private val featureReadMutex = Mutex()
 
     private val _robotIsFcc = MutableStateFlow<Boolean?>(null)
 
@@ -125,10 +126,19 @@ class VacuumRepository(
 
     suspend fun fetchRobotFeatureSet() {
         if (_robotFeatureSet.value != null && _robotNewFeatureInfo.value != null) return
+        fetchFurnitureSupport()
+    }
+
+    /** Refresh the shared feature snapshot; failed reads cannot authorize furniture writes. */
+    suspend fun fetchFurnitureSupport(): FurnitureSupport = featureReadMutex.withLock {
+        // Furniture writes require a fresh read; unrelated settings keep the last shared snapshot.
+        _furnitureSupport.value = FurnitureSupport.UNKNOWN
+        if (demo) return@withLock FurnitureSupport.UNKNOWN
         val result = session.getInitStatus().requireOk("app_get_init_status").result
         _robotIsFcc.value = isFccBuild(result)
         _robotFeatureSet.value = featureSetFromInitStatus(result)
         _robotNewFeatureInfo.value = newFeatureInfoFromInitStatus(result)
+        furnitureSupportFromFlags(_robotNewFeatureInfo.value).also { _furnitureSupport.value = it }
     }
 
     private val _dockSettings = MutableStateFlow(DockSettings())
@@ -179,9 +189,30 @@ class VacuumRepository(
     val unresponsive: StateFlow<Boolean> = unansweredPolls.unresponsive
 
     private var pollJob: Job? = null
+
+    private val _petSearchActive = MutableStateFlow(false)
+    private val petSearch = PetSearchTracker()
+    private val petClock = kotlin.time.TimeSource.Monotonic.markNow()
+    private var petSearchTimeoutJob: Job? = null
+
+    /** True while a patrol that this app started as a pet search is running, so it can say "Searching for pets". */
+    val petSearchActive: StateFlow<Boolean> = _petSearchActive
+
+    init {
+        // The flag lives from the start of the pet search until the patrol ends, the robot docks or it times out.
+        scope.launch {
+            _status.collect {
+                if (petSearch.active) _petSearchActive.value = petSearch.onState(it.state, petClock.elapsedNow().inWholeMilliseconds)
+            }
+        }
+    }
     private var dpsJob: Job? = null
     private var mapPollJob: Job? = null
     private var floorSwitchRefreshJob: Job? = null
+    private val _floorSwitchLoading = MutableStateFlow(false)
+    /** True after a map switch while the robot may still be sending the previous map (#54). */
+    val floorSwitchLoading: StateFlow<Boolean> = _floorSwitchLoading
+    private var floorSwitchGeneration = 0
 
     suspend fun attach() {
         check(pollJob == null) { "Already attached" }
@@ -249,7 +280,7 @@ class VacuumRepository(
                     .onFailure { println("[VacLocal] fetchMap FAILED: ${it::class.simpleName}: ${it.message}") }
                 // Until a map has arrived, ask again soon: sitting out the idle minute after a
                 // failed first request left the screen without a map for up to two minutes.
-                delay(
+                waitForNextMapPoll(
                     when {
                         !loaded -> MAP_RETRY_MS
                         _status.value.state in ACTIVE_STATES -> MAP_FAST_POLL_MS
@@ -260,6 +291,28 @@ class VacuumRepository(
         }
     }
 
+
+    @kotlin.concurrent.Volatile
+    private var liveMapViewers = 0
+
+    /**
+     * A screen that shows the map calls this with true while it is open and false when it closes, so the
+     * robot's icon keeps up while the robot is moving. Only the camera live view uses it; the detail screen
+     * keeps the normal rate. Overlapping callers are counted.
+     */
+    fun setLiveMapRate(on: Boolean) {
+        liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
+    }
+
+    private suspend fun waitForNextMapPoll(normalMs: Long) {
+        var waited = 0L
+        while (true) {
+            val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
+            if (waited >= mapPollIntervalMs(live, normalMs)) break
+            delay(250)
+            waited += 250
+        }
+    }
 
     suspend fun forceReconnect() {
         runCatching { mqttClient.forceReconnect() }
@@ -279,6 +332,8 @@ class VacuumRepository(
         dpsJob?.cancel(); dpsJob = null
         mapPollJob?.cancel(); mapPollJob = null
         floorSwitchRefreshJob?.cancel(); floorSwitchRefreshJob = null
+        floorSwitchGeneration++
+        _floorSwitchLoading.value = false
         scope.launch { session.close() }
     }
 
@@ -525,6 +580,13 @@ class VacuumRepository(
             throw IllegalStateException("Dock the robot and finish its current task before looking for your pet")
         }
         session.startPetSearch().requireOk("app_start_pet_patrol")
+        petSearch.start(petClock.elapsedNow().inWholeMilliseconds)
+        _petSearchActive.value = true
+        petSearchTimeoutJob?.cancel()
+        petSearchTimeoutJob = scope.launch {
+            delay(PetSearchTracker.TIMEOUT_MS)
+            _petSearchActive.value = petSearch.onTick(petClock.elapsedNow().inWholeMilliseconds)
+        }
     }
 
     suspend fun fetchMatterStatus(): MatterInfo? =
@@ -554,6 +616,41 @@ class VacuumRepository(
 
     private val mapEditMutex = Mutex()
 
+    /** A furniture draft always starts from a successful fresh robot read, never a cached map. */
+    suspend fun loadFurnitureEditor(): FurnitureSnapshot = mapEditMutex.withLock { readFreshFurniture() }
+
+    suspend fun saveFurnitureEdits(baseline: FurnitureSnapshot, draft: List<FurniturePlacement>): FurnitureSnapshot =
+        mapEditMutex.withLock {
+            commitFurnitureEdits(baseline, draft, ::readFreshFurniture,
+                send = { method, params -> session.sendCommandRaw(method, params) })
+        }
+
+    private suspend fun readFreshFurniture(): FurnitureSnapshot {
+        if (demo) throw MapEditException("Furniture editing is not available in demo mode.")
+        val support = fetchFurnitureSupport()
+        support.blockedReason?.let { throw MapEditException(it) }
+        val statusResult = session.sendCommand("get_status").requireOk("get_status").result
+        val statusObject = (if (statusResult is JsonArray) statusResult.singleOrNull() else statusResult) as? JsonObject
+            ?: throw MapEditException("Couldn't read the robot's current status. Try refreshing.")
+        val fresh = ConsumableJson.decodeFromJsonElement(VacuumStatus.serializer(), statusObject)
+        _status.update { it.merge(fresh) }
+        if (fresh.state == null || fresh.inCleaning != 0 || fresh.state in ACTIVE_STATES)
+            throw MapEditException("Let the robot finish its current task before editing furniture.")
+        if (fresh.loadedMapFlag != 0)
+            throw MapEditException("Load the saved map before editing furniture.")
+        // Do not reuse a previously loaded map list if this request fails or has an unknown shape.
+        val response = session.getMultiMapsList().requireOk("get_multi_maps_list")
+        val result = response.result
+        val objectResult = (if (result is JsonArray) result.singleOrNull() else result) as? JsonObject
+        val maps = objectResult?.get("map_info") as? JsonArray
+        val onlyMap = maps?.singleOrNull() as? JsonObject
+        val mapIndex = (onlyMap?.get("mapFlag") as? JsonPrimitive)?.intOrNull
+        mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+        fetchMap()
+        val map = editableMap()
+        furnitureMapBlocker(map, mapIndex)?.let { throw MapEditException(it) }
+        return FurnitureSnapshot(map, support)
+    }
     /**
      * Map edit kinds (carpet areas, thresholds) this robot answered with unknown_method since the
      * app started. The editor greys out their tools.
@@ -562,10 +659,16 @@ class VacuumRepository(
     val unsupportedMapEdits: StateFlow<Set<ZoneKind>> = _unsupportedMapEdits
 
     /** Why the map can't be edited right now, or null when it can. */
-    fun editBlockedReason(map: ParsedMap? = _parsedMap.value, state: Int? = _status.value.state): String? = when {
+    fun editBlockedReason(
+        map: ParsedMap? = _parsedMap.value,
+        state: Int? = _status.value.state,
+        floorSwitchLoading: Boolean = _floorSwitchLoading.value,
+    ): String? = when {
         demo -> "Map editing is not available in demo mode"
         state in ACTIVE_STATES -> "The robot is busy. Dock it or let it finish before editing the map."
         map == null -> "The map has not loaded yet"
+        // The map on screen can still be the previous floor's, so edits could land on the wrong map.
+        floorSwitchLoading -> MAP_LOADING_MESSAGE
         map.format != MapFormat.LEGACY -> "Map editing is not supported for this robot's map format yet"
         else -> null
     }
@@ -600,21 +703,27 @@ class VacuumRepository(
      * A robot without carpet areas or thresholds answers their command with unknown_method (S7).
      * The other categories are still saved and read back, the kind joins [unsupportedMapEdits], and
      * [UnsupportedMapEditException] says what was not saved.
+     *
+     * [editedMapIndex] is the map the editor showed. On a robot with several maps, the robot's status is
+     * read again first, and nothing is sent if it has since loaded another map (#113).
      */
     suspend fun saveMapEdits(
         noGoZones: List<MapZone>,
         walls: List<VirtualWall>,
         carpets: List<MapZone>,
         thresholds: List<MapZone>,
+        editedMapIndex: Int? = null,
     ): Unit = mapEditMutex.withLock {
         val map = editableMap()
         runCatching { fetchFloorMaps() }
         if (!_floorMapsLoaded.value) {
             throw MapEditException("Couldn't read the robot's saved maps, so nothing was saved. Try again.")
         }
-        val mapIndex = saveMapIndex(_floorMaps.value)
+        if (_floorMaps.value.size > 1) refreshStatus()
+        val mapIndex = saveMapIndex(_floorMaps.value, _status.value.loadedMapFlag)
         mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
         val index = mapIndex!!
+        mapSwitchedBlocker(editedMapIndex, index)?.let { throw MapEditException(it) }
         val restrictionsChanged = !restrictionsMatch(map, noGoZones, map.noMopZones, walls)
         val carpetsChanged = !sameZones(carpets, map.carpetAreas)
         val thresholdsChanged = !sameZones(thresholds, map.thresholds)
@@ -983,7 +1092,7 @@ class VacuumRepository(
         read("led_status") { session.getLedStatus() }
             ?.let { _robotSettings.update { s -> s.copy(ledEnabled = it == 1) } }
         read("carpet_clean_mode") { session.getCarpetCleanMode() }
-            ?.let { _robotSettings.update { s -> s.copy(carpetMode = it) } }
+            ?.let { _robotSettings.update { s -> s.copy(carpetMode = it, carpetDynamicLiftSeen = s.carpetDynamicLiftSeen || it == CARPET_MODE_DYNAMIC_LIFT) } }
     }
 
     // The screen only changes once the robot has said ok, so a refused change is not shown as if it
@@ -1007,8 +1116,14 @@ class VacuumRepository(
     }
 
     suspend fun setCarpetMode(mode: Int) {
-        session.setCarpetCleanMode(mode).requireOk("set_carpet_clean_mode")
-        _robotSettings.update { it.copy(carpetMode = mode) }
+        try {
+            session.setCarpetCleanMode(mode).requireOk("set_carpet_clean_mode")
+        } catch (e: RobotCommandException) {
+            // A bad value is remembered for the picker; other refusals (-10007 invalid status) can depend on the moment.
+            if (e.code() == CARPET_MODE_REFUSED_CODE) _robotSettings.update { it.copy(carpetModesRefused = it.carpetModesRefused + mode) }
+            throw e
+        }
+        _robotSettings.update { it.copy(carpetMode = mode, carpetModesRefused = it.carpetModesRefused - mode) }
     }
 
     private val _betaFeatures = MutableStateFlow<List<BetaFeatureState>>(emptyList())
@@ -1295,10 +1410,19 @@ class VacuumRepository(
         // A Saros 20 took up to a minute to load the other map and kept sending the old one until
         // then, which showed under the new map's name (#54). Ask again often until it has caught up.
         floorSwitchRefreshJob?.cancel()
+        // shortcut: map editing waits out the whole refresh window (about 1.5 min), since the old and
+        // new map can't be told apart; end it early once the map says which floor it is.
+        _floorSwitchLoading.value = true
+        val generation = ++floorSwitchGeneration
         floorSwitchRefreshJob = scope.launch {
-            repeat(FLOOR_SWITCH_MAP_REFRESHES) {
-                delay(MAP_FAST_POLL_MS)
-                runCatching { fetchMap() }
+            try {
+                repeat(FLOOR_SWITCH_MAP_REFRESHES) {
+                    delay(MAP_FAST_POLL_MS)
+                    runCatching { fetchMap() }
+                }
+            } finally {
+                // A newer switch owns the flag; a cancelled older job must not clear it.
+                if (generation == floorSwitchGeneration) _floorSwitchLoading.value = false
             }
         }
     }
@@ -1438,6 +1562,7 @@ class VacuumRepository(
             VacuumStateCodes.ZONED_CLEANING,
             VacuumStateCodes.SEGMENT_CLEANING,
             VacuumStateCodes.MAPPING,
+            VacuumStateCodes.PATROLLING,
         )
     }
 }
@@ -1489,6 +1614,8 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
     }.toMap()
 }
 
+
+internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
 
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     battery = fresh.battery ?: battery,

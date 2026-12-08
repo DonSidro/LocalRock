@@ -73,6 +73,9 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.multiplatformSettings.test)
         }
+        androidUnitTest.dependencies {
+            implementation(libs.robolectric)
+        }
     }
 }
 
@@ -89,8 +92,8 @@ android {
         applicationId = "com.kodraliu.localrock"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 10
-        versionName = "1.4.0"
+        versionCode = 11
+        versionName = "1.5.0"
     }
     packaging {
         resources {

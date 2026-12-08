@@ -111,6 +111,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -159,7 +160,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
+import com.kodraliu.localrock.shared.webrtc.liveViewSupported
+import androidx.compose.material.icons.filled.Videocam
 import com.kodraliu.localrock.shared.model.Scene
+import com.kodraliu.localrock.shared.notify.CLEANING_STATES
+import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.DockCapabilities
 import com.kodraliu.localrock.shared.http.currentEpochSeconds
 import kotlinx.datetime.Instant
@@ -217,10 +223,6 @@ private val ROUTE_OPTIONS = listOf(
 
 private val DEEP_ROUTES = setOf(MopRoute.DEEP, MopRoute.DEEP_PLUS)
 
-private val ACTIVE_CLEANING_STATES = setOf(
-    VacuumStateCodes.CLEANING, VacuumStateCodes.SEGMENT_CLEANING,
-    VacuumStateCodes.ZONED_CLEANING, VacuumStateCodes.SPOT_CLEANING,
-)
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -238,6 +240,7 @@ fun VacuumDetailScreen(
     onHistory: () -> Unit,
 ) {
     val status by viewModel.status.collectAsState()
+    val cleanProgress by viewModel.cleanProgress.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val mapRotation by viewModel.mapRotation.collectAsState()
     val map3DYaw by viewModel.map3DYaw.collectAsState()
@@ -265,6 +268,8 @@ fun VacuumDetailScreen(
     val mopMode by viewModel.repository.mopMode.collectAsState()
     val roomCleanModes by viewModel.repository.roomCleanModes.collectAsState()
     val dockSettings by viewModel.repository.dockSettings.collectAsState()
+    val videoEnabled by viewModel.videoEnabled.collectAsState()
+    val cameraAvailable = videoEnabled && liveViewSupported && experimentalCameraSupported(viewModel.modelName)
     val dockCapabilities by viewModel.dockCapabilities.collectAsState()
     var selectedRoomIds by remember { mutableStateOf(emptyList<Int>()) }
 
@@ -385,7 +390,7 @@ fun VacuumDetailScreen(
 
     val PanelBody: @Composable (DetailPanel) -> Unit = { currentPanel ->
         when (currentPanel) {
-            DetailPanel.More -> MoreActionsSheetContent(showFindPet = supportsPetSearch, onAction = onMoreAction)
+            DetailPanel.More -> MoreActionsSheetContent(cameraAvailable = cameraAvailable, showFindPet = supportsPetSearch, onAction = onMoreAction)
 
             DetailPanel.Routines -> RoutinesSheetContent(
                 state = routines,
@@ -580,6 +585,7 @@ fun VacuumDetailScreen(
     val ControlBand: @Composable () -> Unit = {
         StatusBar(
             status = status,
+            cleanProgress = cleanProgress,
             lastCleanArea = lastCleanArea,
             onHistory = onHistory,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
@@ -634,6 +640,11 @@ fun VacuumDetailScreen(
                     }
                 },
                 actions = {
+                    if (cameraAvailable) {
+                        IconButton(onClick = { onMoreAction(MoreAction.CAMERA) }) {
+                            Icon(Icons.Default.Videocam, contentDescription = "Video")
+                        }
+                    }
                     IconButton(onClick = onSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
@@ -668,7 +679,7 @@ fun VacuumDetailScreen(
                 onRotate = { if (map3D) viewModel.turnMap3DBy(90f) else viewModel.rotateMap90() },
                 onToggle3D = { viewModel.setMap3D(!map3D) },
                 mapViewport = mapViewport,
-                faintRoute = status.state !in ACTIVE_CLEANING_STATES && status.state != VacuumStateCodes.PAUSED,
+                faintRoute = status.state !in CLEANING_STATES && status.state != VacuumStateCodes.PAUSED,
                 modifier = modifier,
             )
         }
@@ -706,7 +717,7 @@ fun VacuumDetailScreen(
                             }
                             PanelBody(headed)
                         } else {
-                            MoreActionsSheetContent(showFindPet = supportsPetSearch, onAction = onMoreAction)
+                            MoreActionsSheetContent(cameraAvailable = cameraAvailable, showFindPet = supportsPetSearch, onAction = onMoreAction)
                         }
                     }
 
@@ -1309,6 +1320,7 @@ private fun MapEmptyState(busy: Boolean, onLoadMap: () -> Unit, onRecover: () ->
 @Composable
 private fun StatusBar(
     status: VacuumStatus,
+    cleanProgress: CleanProgress,
     lastCleanArea: Long?,
     onHistory: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1340,7 +1352,7 @@ private fun StatusBar(
         else -> MaterialTheme.colorScheme.onSurface
     }
 
-    val cleaningNow = status.state in ACTIVE_CLEANING_STATES
+    val cleaningNow = status.state in CLEANING_STATES
     val detail = buildList {
         if (area != null) add(if (cleaningNow) "$area so far" else "$area last clean")
         if (time != null) add(time)
@@ -1402,6 +1414,10 @@ private fun StatusBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                CleaningProgressBar(
+                    progress = cleanProgress,
+                    elapsedLabel = time,
+                )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1441,7 +1457,7 @@ private fun ControlBar(
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isCleaning = status.state in ACTIVE_CLEANING_STATES
+    val isCleaning = status.state in CLEANING_STATES
     val isPaused = status.state == VacuumStateCodes.PAUSED
     val mopping = (status.waterBoxCustomMode ?: WaterBoxMode.OFF) != WaterBoxMode.OFF
 
@@ -1522,7 +1538,7 @@ private fun ControlBar(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (isCleaning || isPaused) {
+            if (isCleaning || isPaused || (status.inCleaning ?: 0) != 0) {
                 FilledTonalIconButton(
                     onClick = onStop,
                     enabled = !busy,
@@ -1549,7 +1565,7 @@ private fun ControlBar(
 private enum class MoreAction { ROOMS, ZONES, PIN_GO, REMOTE, SCHEDULE, CAMERA, DOCK, HISTORY, MAPS, EDIT_MAP, ROUTINES, FIND_PET }
 
 @Composable
-private fun MoreActionsSheetContent(showFindPet: Boolean, onAction: (MoreAction) -> Unit) {
+private fun MoreActionsSheetContent(cameraAvailable: Boolean, showFindPet: Boolean, onAction: (MoreAction) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1573,7 +1589,6 @@ private fun MoreActionsSheetContent(showFindPet: Boolean, onAction: (MoreAction)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionItem(Modifier.weight(1f), Icons.Default.Gamepad, "Remote", AppColors.AccentCyan) { onAction(MoreAction.REMOTE) }
             MoreActionItem(Modifier.weight(1f), Icons.Default.Schedule, "Schedule", AppColors.Water) { onAction(MoreAction.SCHEDULE) }
-            // Camera is hidden for now; MoreAction.CAMERA and the live view screen stay in place.
             MoreActionItem(Modifier.weight(1f), Icons.Default.Edit, "Edit map", AppColors.AccentRed) { onAction(MoreAction.EDIT_MAP) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1583,6 +1598,9 @@ private fun MoreActionsSheetContent(showFindPet: Boolean, onAction: (MoreAction)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionItem(Modifier.weight(1f), Icons.AutoMirrored.Filled.PlaylistPlay, "Routines", MaterialTheme.colorScheme.secondary) { onAction(MoreAction.ROUTINES) }
+            if (cameraAvailable) {
+                MoreActionItem(Modifier.weight(1f), Icons.Default.Videocam, "Video (experimental)", AppColors.AccentCyan) { onAction(MoreAction.CAMERA) }
+            }
             if (showFindPet) {
                 MoreActionItem(Modifier.weight(1f), Icons.Default.Pets, "Find my pet", AppColors.AccentYellow) { onAction(MoreAction.FIND_PET) }
             } else {
