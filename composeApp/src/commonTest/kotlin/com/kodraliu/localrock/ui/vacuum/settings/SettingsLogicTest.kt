@@ -65,6 +65,15 @@ class SettingsLogicTest {
     }
 
     @Test
+    fun carpet_cards_keep_dynamic_lift_once_seen_and_note_refused_modes() {
+        assertEquals(listOf(1, 0, 2), carpetModeCards(1).map { it.value })
+        assertEquals(listOf(1, 0, 2, 3), carpetModeCards(1, dynamicLiftSeen = true).map { it.value })
+        val cards = carpetModeCards(1, refused = setOf(1))
+        assertEquals(SettingsStrings.CARPET_MODE_REFUSED, cards.first { it.value == 1 }.note)
+        assertNull(cards.first { it.value == 0 }.note)
+    }
+
+    @Test
     fun carpet_cards_use_the_official_labels_and_wire_values() {
         val cards = carpetModeCards(1)
         assertEquals(listOf(1, 0, 2), cards.map { it.value })
