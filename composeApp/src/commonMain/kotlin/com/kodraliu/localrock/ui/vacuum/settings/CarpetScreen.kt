@@ -36,11 +36,13 @@ internal fun CarpetScreen(
     onBack: () -> Unit,
     crossSupported: Boolean = false,
     crossOn: Boolean = false,
+    dynamicLiftSeen: Boolean = false,
+    refusedModes: Set<Int> = emptySet(),
 ) {
     val selected = selectedCarpetCard(carpetMode, crossOn)
     val rows = features.filter { it.def.id != CARPET_CROSS_ID }
     SettingsPage(title = SettingsStrings.CARPET, onBack = onBack) {
-        carpetModeCards(carpetMode, crossSupported).forEach { card ->
+        carpetModeCards(carpetMode, crossSupported, dynamicLiftSeen, refusedModes).forEach { card ->
             item(key = "mode-${card.value}") {
                 SettingGroup {
                     Surface(onClick = { if (card.value != selected) onCarpetModeChange(card.value) }, color = Color.Transparent) {
@@ -52,6 +54,7 @@ internal fun CarpetScreen(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(card.title, style = MaterialTheme.typography.titleMedium)
                                 Text(card.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                card.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                             }
                             RadioButton(selected = card.value == selected, onClick = { if (card.value != selected) onCarpetModeChange(card.value) })
                         }
@@ -106,5 +109,7 @@ fun VacuumCarpetScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
         onBack = onBack,
         crossSupported = crossSupported,
         crossOn = features.firstOrNull { it.def.id == CARPET_CROSS_ID }?.enabled == true,
+        dynamicLiftSeen = robotSettings.carpetDynamicLiftSeen,
+        refusedModes = robotSettings.carpetModesRefused,
     )
 }

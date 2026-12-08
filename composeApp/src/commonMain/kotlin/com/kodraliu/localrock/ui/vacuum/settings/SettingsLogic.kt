@@ -75,16 +75,22 @@ private fun formatAreaM2(m2: Double): String {
 }
 
 /** One choice on the Carpet Cleaning Setting page, with its set_carpet_clean_mode value. */
-internal data class CarpetModeCard(val value: Int, val title: String, val detail: String)
+internal data class CarpetModeCard(val value: Int, val title: String, val detail: String, val note: String? = null)
 
 // Wire values 0 Avoid, 1 Rise, 2 Vac & Mop (the plugin's "Ignore"), 3 Dynamic Lift; Rise is labelled Vacuum Only.
-internal fun carpetModeCards(current: Int?, crossSupported: Boolean = false): List<CarpetModeCard> = buildList {
+// Dynamic Lift stays listed once the robot has reported it, and a mode the robot refused carries a note (#163).
+internal fun carpetModeCards(
+    current: Int?,
+    crossSupported: Boolean = false,
+    dynamicLiftSeen: Boolean = false,
+    refused: Set<Int> = emptySet(),
+): List<CarpetModeCard> = buildList {
     add(CarpetModeCard(1, SettingsStrings.CARPET_VACUUM_ONLY, SettingsStrings.CARPET_VACUUM_ONLY_DETAIL))
     add(CarpetModeCard(0, SettingsStrings.CARPET_AVOID, SettingsStrings.CARPET_AVOID_DETAIL))
     if (crossSupported) add(CarpetModeCard(CARPET_CROSS_CARD, SettingsStrings.CARPET_CROSS, SettingsStrings.CARPET_CROSS_DETAIL))
     add(CarpetModeCard(2, SettingsStrings.CARPET_VAC_AND_MOP, SettingsStrings.CARPET_VAC_AND_MOP_DETAIL))
-    if (current == 3) add(CarpetModeCard(3, SettingsStrings.CARPET_DYNAMIC_LIFT, SettingsStrings.CARPET_DYNAMIC_LIFT_DETAIL))
-}
+    if (current == 3 || dynamicLiftSeen) add(CarpetModeCard(3, SettingsStrings.CARPET_DYNAMIC_LIFT, SettingsStrings.CARPET_DYNAMIC_LIFT_DETAIL))
+}.map { if (it.value in refused) it.copy(note = SettingsStrings.CARPET_MODE_REFUSED) else it }
 
 /** One radio row on a dock settings page: the value the robot takes, its name and the official description. */
 internal data class DockOptionCard(val value: Int, val title: String, val detail: String?)
