@@ -1445,6 +1445,7 @@ class VacuumRepository(
         _consumableStatus.value = com.kodraliu.localrock.shared.demo.DemoData.consumable
         _cleanSummary.value = com.kodraliu.localrock.shared.demo.DemoData.cleanSummary
         _mapStatus.value = "Demo mode — live map unavailable"
+        _firstMapPending.value = false // no map request runs in demo, so nothing else clears it
     }
 
     private val mapFetchMutex = Mutex()
