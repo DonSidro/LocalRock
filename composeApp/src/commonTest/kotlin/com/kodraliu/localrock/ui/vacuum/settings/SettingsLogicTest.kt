@@ -59,6 +59,9 @@ class SettingsLogicTest {
         assertEquals("31 min" to "122.6 m²", lastCleanFigures(newer))
         assertEquals("10 min" to "10 m²", lastCleanFigures(older))
         assertEquals("--" to "--", lastCleanFigures(null))
+        // No run loaded: the robot's own last-clean figures, formatted the same way.
+        assertEquals("25 min" to "12.3 m²", lastCleanFigures(null, 12_345_000L, 1_540L))
+        assertEquals("--" to "--", lastCleanFigures(null, 0L, 0L))
     }
 
     @Test
