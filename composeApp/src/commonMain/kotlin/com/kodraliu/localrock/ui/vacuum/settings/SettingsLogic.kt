@@ -58,12 +58,20 @@ internal fun robotVoiceDetail(volume: Int?): String =
 internal fun lastCleanRecord(records: List<CleanRecord>): CleanRecord? = records.maxByOrNull { it.beginEpoch }
 
 /** Duration in whole minutes and area in m2, the way the header card shows them. */
-internal fun lastCleanFigures(record: CleanRecord?): Pair<String, String> {
-    if (record == null) return SettingsStrings.NO_VALUE to SettingsStrings.NO_VALUE
+internal fun lastCleanFigures(record: CleanRecord?, statusAreaMm2: Long? = null, statusTimeSec: Long? = null): Pair<String, String> {
+    if (record == null) {
+        // No run loaded yet: use what the robot reports for its last clean, as the robot page does.
+        val area = statusAreaMm2?.takeIf { it > 0 }?.let { formatAreaM2(it / 1_000_000.0) } ?: SettingsStrings.NO_VALUE
+        val time = statusTimeSec?.takeIf { it > 0 }?.let { "${it / 60} min" } ?: SettingsStrings.NO_VALUE
+        return time to area
+    }
     val minutes = (record.durationSeconds + 59) / 60
-    val m2 = (record.cleanedAreaMm2 ?: record.areaMm2) / 1_000_000.0
+    return "$minutes min" to formatAreaM2((record.cleanedAreaMm2 ?: record.areaMm2) / 1_000_000.0)
+}
+
+private fun formatAreaM2(m2: Double): String {
     val area = ((m2 * 10).toLong() / 10.0).let { if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString() }
-    return "$minutes min" to "$area m²"
+    return "$area m²"
 }
 
 /** One choice on the Carpet Cleaning Setting page, with its set_carpet_clean_mode value. */
