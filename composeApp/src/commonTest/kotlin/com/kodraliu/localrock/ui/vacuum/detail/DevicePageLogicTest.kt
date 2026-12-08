@@ -22,6 +22,17 @@ import com.kodraliu.localrock.ui.strings.DeviceStrings as D
 class DevicePageLogicTest {
 
     @Test
+    fun stop_shows_whenever_a_job_is_open_even_on_the_dock() {
+        assertFalse(stopVisible(S.CHARGING, 0))
+        assertFalse(stopVisible(S.IDLE, null))
+        assertTrue(stopVisible(S.CLEANING, 1))
+        assertTrue(stopVisible(S.PAUSED, 0))
+        assertTrue(stopVisible(S.CHARGING, 1))
+        assertTrue(stopVisible(S.DRYING_MOP, 1))
+        assertTrue(stopVisible(S.UPDATING, 2))
+    }
+
+    @Test
     fun elapsed_label_is_whole_minutes_or_nothing() {
         assertNull(elapsedLabel(null))
         assertNull(elapsedLabel(0))

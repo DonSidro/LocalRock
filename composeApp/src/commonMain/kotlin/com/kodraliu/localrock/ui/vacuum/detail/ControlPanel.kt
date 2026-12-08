@@ -112,7 +112,7 @@ internal fun ControlPanel(
                 BarButton(Modifier.weight(1f), Icons.Default.Tune, modeLabel, enabled = !busy, onClick = onModeChip)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Stop has no place on the official bar; a small visible button while a job is open beats a hidden long-press.
-                    val taskOpen = action != StartAction.CLEAN
+                    val taskOpen = stopVisible(status.state, status.inCleaning)
                     if (taskOpen) Spacer(Modifier.width(44.dp))
                     StartButton(action, status.inCleaning, enabled = !busy && startEnabled(action, tab, selectedRoomIds.size)) { onStart(action) }
                     if (taskOpen) {

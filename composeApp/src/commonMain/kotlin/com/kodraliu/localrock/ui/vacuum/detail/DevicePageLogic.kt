@@ -128,6 +128,10 @@ internal fun startLabel(action: StartAction, inCleaning: Int?): String = when (a
 /** True while a job is open: the Stop control shows and mode changes ask first. */
 internal fun isTaskOpen(state: Int?, inCleaning: Int?): Boolean = startAction(state, inCleaning) != StartAction.CLEAN
 
+/** Stop shows for any open job, a paused robot, or in_cleaning set in any state, docked included (#170). */
+internal fun stopVisible(state: Int?, inCleaning: Int?): Boolean =
+    isTaskOpen(state, inCleaning) || state == VacuumStateCodes.PAUSED || (inCleaning ?: 0) != 0
+
 internal enum class DockAction { OPEN_SHEET, RETURN, STOP_RETURNING }
 
 internal fun dockAction(state: Int?): DockAction = when (state) {
