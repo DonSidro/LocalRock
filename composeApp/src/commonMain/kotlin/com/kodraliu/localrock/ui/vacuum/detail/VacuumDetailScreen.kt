@@ -85,6 +85,7 @@ fun VacuumDetailScreen(
     onNavigate: ((Any) -> Unit)? = null,
 ) {
     val status by viewModel.status.collectAsState()
+    val cleanProgress by viewModel.cleanProgress.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val capabilities by viewModel.capabilities.collectAsState()
     val deviceName by viewModel.currentDeviceName.collectAsState()
@@ -416,6 +417,7 @@ fun VacuumDetailScreen(
     val StatusCard: @Composable () -> Unit = {
         StatusBar(
             status = status,
+            cleanProgress = cleanProgress,
             lastCleanArea = lastCleanArea,
             onHistory = onHistory,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),

@@ -22,6 +22,13 @@ import com.kodraliu.localrock.ui.strings.DeviceStrings as D
 class DevicePageLogicTest {
 
     @Test
+    fun elapsed_label_is_whole_minutes_or_nothing() {
+        assertNull(elapsedLabel(null))
+        assertNull(elapsedLabel(0))
+        assertEquals("25 min", elapsedLabel(1500))
+    }
+
+    @Test
     fun camera_entry_needs_the_switch_the_platform_and_the_model() {
         assertTrue(cameraEntryAvailable(true, true, true))
         assertFalse(cameraEntryAvailable(false, true, true))
