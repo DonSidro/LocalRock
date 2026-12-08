@@ -119,8 +119,10 @@ data class ParsedMap(
     val furnitureBlocks: List<MapFurnitureBlock> = emptyList(),
 
     val originalGrid: ByteArray? = null,
-    /** The cruise points of a Cruise run record (legacy block 37), in visiting order. */
+    /** The cruise points of a Cruise or Pet Patrol run record (legacy blocks 37 and 38), in visiting order. */
     val patrolPoints: List<PatrolPoint> = emptyList(),
+    /** Pet sightings recorded during a Find My Pet patrol (legacy block 38), also included in [patrolPoints]. */
+    val petPatrolPoints: List<PatrolPoint> = emptyList(),
     /** The `task_id` that `get_patrol_photo` takes for [patrolPoints], from the same block. */
     val patrolTaskId: Long? = null,
     /** Per path point: bit 1 is a trip to wash the mop. Empty if unknown. */

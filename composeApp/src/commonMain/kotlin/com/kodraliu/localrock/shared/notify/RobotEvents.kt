@@ -91,6 +91,8 @@ data class RobotNotification(
     val body: String,
     /** True for something that needs a person, false for good news. */
     val alert: Boolean,
+    /** Optional JPEG/PNG bytes to show as a rich BigPicture preview in the notification shade. */
+    val imageBytes: ByteArray? = null,
 )
 
 fun RobotEvent.toNotification(duid: String, deviceName: String): RobotNotification = when (this) {
