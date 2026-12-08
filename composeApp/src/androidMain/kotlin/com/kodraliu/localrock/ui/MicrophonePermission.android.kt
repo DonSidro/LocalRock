@@ -8,6 +8,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import com.kodraliu.localrock.shared.webrtc.MicrophoneAccess
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
 
 @Composable
@@ -20,7 +22,10 @@ actual fun MicrophonePermissionHost() {
         MicrophoneAccess.requester = {
             val answer = CompletableDeferred<Boolean>()
             pending.getAndSet(answer)?.complete(false)
-            launcher.launch(Manifest.permission.RECORD_AUDIO)
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { launcher.launch(Manifest.permission.RECORD_AUDIO) }
+                    .onFailure { pending.getAndSet(null)?.complete(false) }
+            }
             answer.await()
         }
         onDispose {
