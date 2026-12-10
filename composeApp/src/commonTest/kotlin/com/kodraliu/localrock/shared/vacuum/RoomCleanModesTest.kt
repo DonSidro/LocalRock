@@ -79,4 +79,49 @@ class RoomCleanModesTest {
         val sent = listOf(RoomCleanMode(16, 102, WaterBoxMode.MEDIUM, 300))
         assertTrue(roomCleanModesStored(sent, listOf(RoomCleanMode(16, 102, 235, 300))))
     }
+
+    @Test
+    fun repeat_and_seq_type_go_out_only_when_a_room_moves_off_the_defaults() {
+        // Robots without per-room repeat keep receiving the four captured keys; the extra keys
+        // ride along only for rooms the user actually changed (#174).
+        val modes = listOf(
+            RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300, repeat = 2, seqType = 1),
+            RoomCleanMode(segment = 2, fanPower = 102, waterBoxMode = 201, mopMode = 300, seqType = 1),
+        )
+        assertEquals(
+            """[{"fan_power":103,"mop_mode":300,"segment":1,"water_box_mode":202,"repeat":2,"seq_type":1},""" +
+                """{"fan_power":102,"mop_mode":300,"segment":2,"water_box_mode":201,"repeat":1,"seq_type":1}]""",
+            customizeCleanModeData(modes).toString(),
+        )
+    }
+
+    @Test
+    fun the_a197_answer_reports_repeat_and_seq_type_per_room() {
+        // The get_customize_clean_mode answer quoted in #174, keys and defaults included.
+        val answer = Json.parseToJsonElement(
+            """[{"segment":1,"fan_power":103,"water_box_mode":202,"mop_mode":300,"repeat":1,"seq_type":0},""" +
+                """{"segment":2,"fan_power":102,"water_box_mode":201,"mop_mode":300,"repeat":1,"seq_type":0}]"""
+        )
+        assertEquals(
+            listOf(
+                RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300),
+                RoomCleanMode(segment = 2, fanPower = 102, waterBoxMode = 201, mopMode = 300),
+            ),
+            parseCustomizeCleanMode(answer),
+        )
+    }
+
+    @Test
+    fun a_round_trip_keeps_repeat_and_seq_type() {
+        val modes = listOf(RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300, repeat = 2, seqType = 1))
+        assertEquals(modes, parseCustomizeCleanMode(customizeCleanModeData(modes)))
+    }
+
+    @Test
+    fun stored_check_sees_repeat_and_seq_type() {
+        val sent = listOf(RoomCleanMode(1, 103, 202, 300, repeat = 2, seqType = 1))
+        assertTrue(roomCleanModesStored(sent, listOf(RoomCleanMode(1, 103, 202, 300, repeat = 2, seqType = 1))))
+        // A robot that does not hold the new values reports its defaults, so the save is not confirmed.
+        assertFalse(roomCleanModesStored(sent, listOf(RoomCleanMode(1, 103, 202, 300))))
+    }
 }
