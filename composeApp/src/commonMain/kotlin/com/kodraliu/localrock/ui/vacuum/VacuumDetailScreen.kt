@@ -223,6 +223,9 @@ private val ROUTE_OPTIONS = listOf(
 
 private val DEEP_ROUTES = setOf(MopRoute.DEEP, MopRoute.DEEP_PLUS)
 
+/** Per-room cleaning sequence (#174): 0 vacuums and mops at once, 1 vacuums first, then mops. */
+private val SEQ_OPTIONS = listOf(0 to "Vac & Mop", 1 to "Vac → Mop")
+
 
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
@@ -477,6 +480,7 @@ fun VacuumDetailScreen(
                     busy = busy,
                     supportsSmartPlan = supportsSmartPlan,
                     supportsVacuumThenMop = supportsVacuumThenMop,
+                    supportsVacuumThenMopRepeat = supportsVacuumThenMopRepeat,
                     supportsCleanEfficiency = supportsCleanEfficiency,
                     rooms = parsedMap?.rooms ?: emptyList(),
                     roomCleanModes = roomCleanModes,
@@ -1721,6 +1725,7 @@ private fun CleaningModeSheetContent(
     busy: Boolean,
     supportsSmartPlan: Boolean,
     supportsVacuumThenMop: Boolean,
+    supportsVacuumThenMopRepeat: Boolean,
     supportsCleanEfficiency: Boolean,
     rooms: List<ParsedMapRoom>,
     roomCleanModes: List<RoomCleanMode>,
@@ -1779,7 +1784,7 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, onSaveRoomModes)
+                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsVacuumThenMop, supportsVacuumThenMopRepeat, onSaveRoomModes)
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1853,22 +1858,31 @@ private enum class CleanPlan(val label: String) {
 private fun roomModeSummary(mode: RoomCleanMode): String {
     val fan = ROOM_FAN_OPTIONS.firstOrNull { it.first == mode.fanPower }?.second ?: "Other"
     val water = WATER_OPTIONS.firstOrNull { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }?.second ?: "Other"
-    return when {
+    val base = when {
         mode.waterBoxMode == WaterBoxMode.OFF -> "Vacuum $fan"
         mode.fanPower == VacuumFanPower.OFF -> "Mop $water"
         else -> "Vacuum $fan, mop $water"
     }
+    // Only rooms that moved off the defaults show the extras (#174).
+    val extras = buildString {
+        if (mode.seqType == 1 && mode.fanPower != VacuumFanPower.OFF && mode.waterBoxMode != WaterBoxMode.OFF) append(", then mop")
+        if (mode.repeat != 1) append(", ×${mode.repeat}")
+    }
+    return base + extras
 }
 
 /**
- * One row per room on the map; a tapped room opens its suction, water and route. Nothing is sent
- * until Save, which writes every room in one command.
+ * One row per room on the map; a tapped room opens its suction, water, route and, on robots that
+ * report them, its cleaning sequence and pass count (#174). Nothing is sent until Save, which
+ * writes every room in one command.
  */
 @Composable
 private fun RoomCleanModesEditor(
     rooms: List<ParsedMapRoom>,
     stored: List<RoomCleanMode>,
     busy: Boolean,
+    supportsVacuumThenMop: Boolean,
+    supportsVacuumThenMopRepeat: Boolean,
     onSave: (List<RoomCleanMode>) -> Unit,
 ) {
     val saved = remember(rooms, stored) { roomCleanModesFor(rooms.map { it.id }, stored) }
@@ -1906,12 +1920,18 @@ private fun RoomCleanModesEditor(
                     }
                 }
                 if (open) {
+                    // The sequence only applies while a room vacuums and mops (#174).
+                    val vacuumsAndMops = mode.fanPower != VacuumFanPower.OFF && mode.waterBoxMode != WaterBoxMode.OFF
                     Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         ModeOptionSelector("Suction power", ROOM_FAN_OPTIONS.map { it.second }, ROOM_FAN_OPTIONS.indexOfFirst { it.first == mode.fanPower }, !busy) {
                             val fan = ROOM_FAN_OPTIONS[it].first
                             // A room with neither suction nor water would not be cleaned at all.
                             val water = if (fan == VacuumFanPower.OFF && mode.waterBoxMode == WaterBoxMode.OFF) WaterBoxMode.LOW else mode.waterBoxMode
-                            update(mode.copy(fanPower = fan, waterBoxMode = water))
+                            // A room that stops doing both loses its sequence, and firmware 02.33.88
+                            // refuses Deep/Deep+ outside a mop-only room, so it cannot keep one (#174).
+                            val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
+                            val route = if (fan != VacuumFanPower.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                            update(mode.copy(fanPower = fan, waterBoxMode = water, seqType = seq, mopMode = route))
                         }
                         ModeOptionSelector("Water flow", WATER_OPTIONS.map { it.second }, WATER_OPTIONS.indexOfFirst { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }, !busy) {
                             val water = WATER_OPTIONS[it].first
@@ -1920,12 +1940,29 @@ private fun RoomCleanModesEditor(
                             // room that vacuums and a Qrevo Curv 2 Flow refuses Deep in any room, so a hidden one
                             // would make the whole save fail.
                             val route = if (water == WaterBoxMode.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
-                            update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route))
+                            val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
+                            update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route, seqType = seq))
                         }
                         if (mode.waterBoxMode != WaterBoxMode.OFF) {
-                            ModeOptionSelector("Route", ROUTE_OPTIONS.map { it.second }, ROUTE_OPTIONS.indexOfFirst { it.first == mode.mopMode }, !busy) {
-                                update(mode.copy(mopMode = ROUTE_OPTIONS[it].first))
+                            // Deep routes stay out of reach while the room vacuums or vacuums first:
+                            // 02.33.88 answers them with -10005 unless it is a mop-only room (#174).
+                            val routes = if (mode.fanPower != VacuumFanPower.OFF || mode.seqType == 1) {
+                                ROUTE_OPTIONS.filter { it.first !in DEEP_ROUTES }
+                            } else ROUTE_OPTIONS
+                            ModeOptionSelector("Route", routes.map { it.second }, routes.indexOfFirst { it.first == mode.mopMode }, !busy) {
+                                update(mode.copy(mopMode = routes[it].first))
                             }
+                        }
+                        if (supportsVacuumThenMop && vacuumsAndMops) {
+                            ModeOptionSelector("Cleaning sequence", SEQ_OPTIONS.map { it.second }, SEQ_OPTIONS.indexOfFirst { it.first == mode.seqType }, !busy) {
+                                val seq = SEQ_OPTIONS[it].first
+                                // A vacuum-first room cannot keep a deep route either (#174).
+                                val route = if (seq == 1 && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                                update(mode.copy(seqType = seq, mopMode = route))
+                            }
+                        }
+                        if (supportsVacuumThenMopRepeat) {
+                            CountSelector(mode.repeat) { count -> update(mode.copy(repeat = count)) }
                         }
                     }
                 }
