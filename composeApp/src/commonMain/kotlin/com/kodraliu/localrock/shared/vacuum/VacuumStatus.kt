@@ -284,6 +284,8 @@ object VacuumFanPower {
     /** No suction: what the official app sets for its Mop tab (captured on an S8 Pro Ultra). */
     const val OFF = 105
     const val CUSTOM = 106
+    /** Highest suction, offered by newer models in vacuum-only mode. */
+    const val MAX_PLUS = 108
     const val SMART = 110
 }
 

@@ -79,4 +79,12 @@ class RoomCleanModesTest {
         val sent = listOf(RoomCleanMode(16, 102, WaterBoxMode.MEDIUM, 300))
         assertTrue(roomCleanModesStored(sent, listOf(RoomCleanMode(16, 102, 235, 300))))
     }
+
+    @Test
+    fun max_plus_in_vacuum_only_room_round_trips() {
+        val room = RoomCleanMode(segment = 16, fanPower = VacuumFanPower.MAX_PLUS, waterBoxMode = WaterBoxMode.OFF, mopMode = MopRoute.STANDARD)
+        val encoded = customizeCleanModeData(listOf(room))
+        assertEquals("""[{"fan_power":108,"mop_mode":300,"segment":16,"water_box_mode":200}]""", encoded.toString())
+        assertEquals(listOf(room), parseCustomizeCleanMode(encoded))
+    }
 }

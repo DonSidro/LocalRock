@@ -204,8 +204,38 @@ private val FAN_OPTIONS = listOf(
     VacuumFanPower.MAX to "MAX",
 )
 
+/** MAX+ is only offered in vacuum-only mode; robots without it refuse 108 in the sheet. */
+private val VACUUM_ONLY_FAN_OPTIONS = FAN_OPTIONS + (VacuumFanPower.MAX_PLUS to "MAX+")
+
 /** A room can also go without suction, the official app's mop-only setting. */
 private val ROOM_FAN_OPTIONS = listOf(VacuumFanPower.OFF to "Off") + FAN_OPTIONS
+private val ROOM_VACUUM_ONLY_FAN_OPTIONS = listOf(VacuumFanPower.OFF to "Off") + VACUUM_ONLY_FAN_OPTIONS
+
+internal fun fanOptionsForTab(selectedTab: Int): List<Pair<Int, String>> =
+    if (selectedTab == 2) VACUUM_ONLY_FAN_OPTIONS else FAN_OPTIONS
+
+internal fun roomFanOptionsForWater(waterBoxMode: Int): List<Pair<Int, String>> =
+    if (waterBoxMode == WaterBoxMode.OFF) ROOM_VACUUM_ONLY_FAN_OPTIONS else ROOM_FAN_OPTIONS
+
+/**
+ * Suction to send when switching to manual tab [mode] (0 Vac & Mop, 1 Mop, 2 Vacuum, 3 Vac → Mop).
+ * MAX+ is vacuum-only, so leaving Vacuum for another tab that vacuums steps it down to MAX.
+ */
+internal fun fanPowerForManualMode(mode: Int, currentFanPower: Int?): Int {
+    if (mode == 1) return VacuumFanPower.OFF
+    val fan = currentFanPower?.takeUnless { it == VacuumFanPower.OFF } ?: VacuumFanPower.BALANCED
+    return if (mode != 2 && fan == VacuumFanPower.MAX_PLUS) VacuumFanPower.MAX else fan
+}
+
+/**
+ * Suction to keep when a room's water flow changes to [waterBoxMode]: a room cannot have both
+ * suction and water off, and MAX+ is only allowed when water is off.
+ */
+internal fun roomFanPowerForWater(currentFanPower: Int, waterBoxMode: Int): Int = when {
+    waterBoxMode == WaterBoxMode.OFF && currentFanPower == VacuumFanPower.OFF -> VacuumFanPower.BALANCED
+    waterBoxMode != WaterBoxMode.OFF && currentFanPower == VacuumFanPower.MAX_PLUS -> VacuumFanPower.MAX
+    else -> currentFanPower
+}
 
 private val WATER_OPTIONS = listOf(
     WaterBoxMode.OFF to "Off",
@@ -501,7 +531,7 @@ fun VacuumDetailScreen(
                         }
                     },
                     onModeSelected = { mode ->
-                        val modeFan = if (mode == 1) VacuumFanPower.OFF else fan
+                        val modeFan = fanPowerForManualMode(mode, status.fanPower)
                         val modeWater = if (mode == 2) WaterBoxMode.OFF else water
                         val modeRoute = if (mode == 3 && !supportsCleanEfficiency &&
                             route != MopRoute.STANDARD && route != MopRoute.FAST
@@ -513,7 +543,10 @@ fun VacuumDetailScreen(
                                     if (mode == 3 && supportsVacuumThenMopRepeat) 1 else null,
                                 )
                             } else if (modeFan == VacuumFanPower.OFF) {
-                                // The robot rejects turning suction off while water is also off.
+                                // Robots reject MAX+ with water on and suction off with water off, so leave MAX+ first.
+                                if (status.fanPower == VacuumFanPower.MAX_PLUS) {
+                                    it.setFanPower(VacuumFanPower.MAX)
+                                }
                                 it.setWaterBoxMode(modeWater)
                                 it.setFanPower(modeFan)
                             } else {
@@ -1819,7 +1852,13 @@ private fun CleaningModeSheetContent(
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                     val suction = @Composable {
-                        ModeOptionSelector("Suction power", FAN_OPTIONS.map { it.second }, FAN_OPTIONS.indexOfFirst { it.first == currentFanPower }, !busy) { onFanPowerSelected(FAN_OPTIONS[it].first) }
+                        val options = fanOptionsForTab(selectedTab)
+                        ModeOptionSelector(
+                            "Suction power",
+                            options.map { it.second },
+                            options.indexOfFirst { it.first == currentFanPower },
+                            !busy,
+                        ) { onFanPowerSelected(options[it].first) }
                     }
                     val water = @Composable {
                         val options = if (selectedTab == 3) WATER_OPTIONS.filter { it.first != WaterBoxMode.OFF } else WATER_OPTIONS
@@ -1850,8 +1889,8 @@ private enum class CleanPlan(val label: String) {
     PER_ROOM("Per room"),
 }
 
-private fun roomModeSummary(mode: RoomCleanMode): String {
-    val fan = ROOM_FAN_OPTIONS.firstOrNull { it.first == mode.fanPower }?.second ?: "Other"
+internal fun roomModeSummary(mode: RoomCleanMode): String {
+    val fan = ROOM_VACUUM_ONLY_FAN_OPTIONS.firstOrNull { it.first == mode.fanPower }?.second ?: "Other"
     val water = WATER_OPTIONS.firstOrNull { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }?.second ?: "Other"
     return when {
         mode.waterBoxMode == WaterBoxMode.OFF -> "Vacuum $fan"
@@ -1907,15 +1946,16 @@ private fun RoomCleanModesEditor(
                 }
                 if (open) {
                     Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        ModeOptionSelector("Suction power", ROOM_FAN_OPTIONS.map { it.second }, ROOM_FAN_OPTIONS.indexOfFirst { it.first == mode.fanPower }, !busy) {
-                            val fan = ROOM_FAN_OPTIONS[it].first
+                        val fanOptions = roomFanOptionsForWater(mode.waterBoxMode)
+                        ModeOptionSelector("Suction power", fanOptions.map { it.second }, fanOptions.indexOfFirst { it.first == mode.fanPower }, !busy) {
+                            val fan = fanOptions[it].first
                             // A room with neither suction nor water would not be cleaned at all.
                             val water = if (fan == VacuumFanPower.OFF && mode.waterBoxMode == WaterBoxMode.OFF) WaterBoxMode.LOW else mode.waterBoxMode
                             update(mode.copy(fanPower = fan, waterBoxMode = water))
                         }
                         ModeOptionSelector("Water flow", WATER_OPTIONS.map { it.second }, WATER_OPTIONS.indexOfFirst { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }, !busy) {
                             val water = WATER_OPTIONS[it].first
-                            val fan = if (water == WaterBoxMode.OFF && mode.fanPower == VacuumFanPower.OFF) VacuumFanPower.BALANCED else mode.fanPower
+                            val fan = roomFanPowerForWater(mode.fanPower, water)
                             // The route is hidden without water. A Qrevo S Pro (02.33.88) refuses Deep and Deep+ in a
                             // room that vacuums and a Qrevo Curv 2 Flow refuses Deep in any room, so a hidden one
                             // would make the whole save fail.
@@ -1942,24 +1982,36 @@ private fun RoomCleanModesEditor(
 @Composable
 private fun ModeOptionSelector(label: String, options: List<String>, selectedIndex: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
     val currentValue = options.getOrElse(selectedIndex) { "" }
+    val rows = if (options.size > 5) options.withIndex().chunked(3) else listOf(options.withIndex().toList())
+    val gap = if (rows.size == 1 && options.size >= 5) 6.dp else 8.dp
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(currentValue, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEachIndexed { index, option ->
-                val selected = selectedIndex == index
-                Surface(
-                    onClick = { if (enabled) onSelect(index) },
-                    modifier = Modifier.weight(1f),
-                    shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Text(option, modifier = Modifier.padding(vertical = 14.dp), style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            rows.forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { (index, option) ->
+                        val selected = selectedIndex == index
+                        Surface(
+                            onClick = { if (enabled) onSelect(index) },
+                            modifier = Modifier.weight(1f),
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                option,
+                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 2.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
