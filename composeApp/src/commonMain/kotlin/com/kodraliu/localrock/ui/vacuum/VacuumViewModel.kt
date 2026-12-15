@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.shared.messages.MessageSeverity
+import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.model.SceneRunResult
 import com.kodraliu.localrock.shared.vacuum.AdvertisedFeature
@@ -373,6 +374,12 @@ class VacuumViewModel(
         }
 
         viewModelScope.launch {
+            container.foregroundEvents.collect {
+                repository.requestImmediateRefresh()
+            }
+        }
+
+        viewModelScope.launch {
             repository.unresponsive.collect { quiet ->
                 if (quiet) {
                     loadLastKnown()
@@ -431,15 +438,27 @@ class VacuumViewModel(
             _busy.value = true
             try {
                 actionMutex.withLock {
-                    try {
-                        repository.fetchMap()
+                    suspend fun pull() {
+                        repository.refreshMapNow()
+                        runCatching { repository.refreshStatus() }
                         runCatching { repository.rooms() }
                         coroutineContext.ensureActive()
+                    }
+                    try {
+                        pull()
                     } catch (e: Throwable) {
                         coroutineContext.ensureActive()
-                        container.messages.error(describe(e))
-                        runCatching { repository.forceReconnect() }
-                        coroutineContext.ensureActive()
+                        if (e is TimeoutCancellationException || e is MqttClientException) {
+                            repository.reconnectAndAwait()
+                            try {
+                                pull()
+                            } catch (retryError: Throwable) {
+                                coroutineContext.ensureActive()
+                                container.messages.error(describe(retryError))
+                            }
+                        } else {
+                            container.messages.error(describe(e))
+                        }
                     }
                 }
             } finally {

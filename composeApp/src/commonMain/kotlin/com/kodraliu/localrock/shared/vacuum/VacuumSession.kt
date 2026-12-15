@@ -1,6 +1,7 @@
 package com.kodraliu.localrock.shared.vacuum
 
 import com.kodraliu.localrock.shared.mqtt.MqttClient
+import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.mqtt.MqttTopics
 import com.kodraliu.localrock.shared.onboarding.RsaKeyPair
 import com.kodraliu.localrock.shared.onboarding.generateRsa1024KeyPair
@@ -60,6 +61,7 @@ class VacuumSession(
     // resolves to an empty response, so the repository's control methods become harmless no-ops.
     private val emptyResponse = V1Response(id = null, result = null, error = null)
     private val mutex = Mutex()
+    private val subscribeMutex = Mutex()
     private var nextId = random.nextInt(requestIds.first, requestIds.last + 1)
     private val pending = mutableMapOf<Int, PendingRequest>()
 
@@ -74,6 +76,7 @@ class VacuumSession(
     private val _dpsUpdates = MutableStateFlow<Map<Int, JsonElement>>(emptyMap())
     val dpsUpdates: StateFlow<Map<Int, JsonElement>> = _dpsUpdates
     private var collectorJob: Job? = null
+    private var connectionJob: Job? = null
     private var security: SecurityData? = null
     private var pendingMap: CompletableDeferred<MapResponse>? = null
     /** Set while [pendingMap] is a saved-map request: only the frame answering this id completes it. */
@@ -117,6 +120,32 @@ class VacuumSession(
                     println("[VacLocal] mqtt in (OTHER topic, ignored): ${msg.topic}")
                 }
             }
+        }
+        connectionJob = scope.launch {
+            mqtt.connected.collect { up ->
+                if (!up) failPendingRequests()
+            }
+        }
+    }
+
+    /**
+     * A clean-session MQTT drop orphans every request still waiting for a reply. Fail them at once
+     * instead of holding callers (and the map fetch mutex) until a 30-60s timeout expires.
+     */
+    private suspend fun failPendingRequests() {
+        val error = MqttClientException("MQTT disconnected")
+        mutex.withLock {
+            for ((_, request) in pending) {
+                request.heard.completeExceptionally(error)
+                request.answer.completeExceptionally(error)
+            }
+            pending.clear()
+            pendingMap?.completeExceptionally(error)
+            pendingMap = null
+            pendingMapId = null
+            pendingBlobs.values.forEach { it.result.completeExceptionally(error) }
+            pendingBlobs.clear()
+            splitBlob = null
         }
     }
 
@@ -271,17 +300,22 @@ class VacuumSession(
      */
     suspend fun ensureSubscribed() {
         if (demo || collectorJob == null) return
-        val wanted = topics.subscribeTopic
-        val current = subscribedTopic
-        if (wanted == current) return
-        println("[VacLocal] session topics changed — resubscribing to $wanted")
-        if (current != null) runCatching { mqtt.unsubscribe(current) }
-        mqtt.subscribe(wanted)
-        subscribedTopic = wanted
+        subscribeMutex.withLock {
+            if (collectorJob == null) return
+            val wanted = topics.subscribeTopic
+            val current = subscribedTopic
+            if (wanted == current) return
+            println("[VacLocal] session topics changed — resubscribing to $wanted")
+            if (current != null) runCatching { mqtt.unsubscribe(current) }
+            mqtt.subscribe(wanted)
+            subscribedTopic = wanted
+        }
     }
 
     suspend fun close() {
         if (demo) return
+        connectionJob?.cancelAndJoin()
+        connectionJob = null
         collectorJob?.cancelAndJoin()
         collectorJob = null
         subscribedTopic?.let { runCatching { mqtt.unsubscribe(it) } }
@@ -446,6 +480,7 @@ class VacuumSession(
     }
 
     // A full-size photo starts on protocol 300 with the header and part of the body; headerless 301 frames carry the rest.
+    @kotlin.concurrent.Volatile
     private var splitBlob: BlobStart? = null
 
     /** True when [m] was part of a split blob and has been taken; the blob is delivered once its body is whole. */
