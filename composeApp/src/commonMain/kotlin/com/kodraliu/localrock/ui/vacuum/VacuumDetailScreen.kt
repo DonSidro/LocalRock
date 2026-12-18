@@ -478,6 +478,7 @@ fun VacuumDetailScreen(
                     supportsSmartPlan = supportsSmartPlan,
                     supportsVacuumThenMop = supportsVacuumThenMop,
                     supportsCleanEfficiency = supportsCleanEfficiency,
+                    supportsDeepRoute = viewModel.supportsDeepRoute,
                     rooms = parsedMap?.rooms ?: emptyList(),
                     roomCleanModes = roomCleanModes,
                     roomModesLoaded = roomModesLoaded,
@@ -1722,6 +1723,7 @@ private fun CleaningModeSheetContent(
     supportsSmartPlan: Boolean,
     supportsVacuumThenMop: Boolean,
     supportsCleanEfficiency: Boolean,
+    supportsDeepRoute: Boolean,
     rooms: List<ParsedMapRoom>,
     roomCleanModes: List<RoomCleanMode>,
     roomModesLoaded: Boolean?,
@@ -1779,7 +1781,7 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, onSaveRoomModes)
+                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, onSaveRoomModes)
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1826,9 +1828,10 @@ private fun CleaningModeSheetContent(
                         ModeOptionSelector("Water flow", options.map { it.second }, options.indexOfFirst { it.first == WaterBoxMode.normalize(currentWaterMode) }, !busy) { onWaterModeSelected(options[it].first) }
                     }
                     val route = @Composable {
+                        val baseOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
                         val options = if (selectedTab == 3 && !supportsCleanEfficiency) {
-                            ROUTE_OPTIONS.filter { it.first == MopRoute.STANDARD || it.first == MopRoute.FAST }
-                        } else ROUTE_OPTIONS
+                            baseOptions.filter { it.first == MopRoute.STANDARD || it.first == MopRoute.FAST }
+                        } else baseOptions
                         ModeOptionSelector("Route", options.map { it.second }, options.indexOfFirst { it.first == currentRoute }, !busy) { onRouteSelected(options[it].first) }
                     }
 
@@ -1869,8 +1872,10 @@ private fun RoomCleanModesEditor(
     rooms: List<ParsedMapRoom>,
     stored: List<RoomCleanMode>,
     busy: Boolean,
+    supportsDeepRoute: Boolean,
     onSave: (List<RoomCleanMode>) -> Unit,
 ) {
+    val routeOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
     val saved = remember(rooms, stored) { roomCleanModesFor(rooms.map { it.id }, stored) }
     var draft by remember(saved) { mutableStateOf(saved) }
     var openSegment by remember { mutableStateOf<Int?>(null) }
@@ -1923,8 +1928,8 @@ private fun RoomCleanModesEditor(
                             update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route))
                         }
                         if (mode.waterBoxMode != WaterBoxMode.OFF) {
-                            ModeOptionSelector("Route", ROUTE_OPTIONS.map { it.second }, ROUTE_OPTIONS.indexOfFirst { it.first == mode.mopMode }, !busy) {
-                                update(mode.copy(mopMode = ROUTE_OPTIONS[it].first))
+                            ModeOptionSelector("Route", routeOptions.map { it.second }, routeOptions.indexOfFirst { it.first == mode.mopMode }, !busy) {
+                                update(mode.copy(mopMode = routeOptions[it].first))
                             }
                         }
                     }
