@@ -57,6 +57,15 @@ fun isFastRouteSupported(newFeatureSet: String?): Boolean = newFeatureBit(newFea
 /** Water slide robots use their own water codes (221-250) and may not accept 201-203. */
 fun isWaterSlideSupported(newFeatureSet: String?): Boolean = newFeatureBit(newFeatureSet, WATER_SLIDE_MODE_BIT)
 
+/**
+ * Models whose firmware rejects MopRoute.DEEP (301) and only accepts Standard (300), Deep+ (303),
+ * and Fast (304): Qrevo Curv 2 Flow (a245) and Qrevo Edge 2 / QX Revo Ultra 2 (a298).
+ */
+private val NO_DEEP_ROUTE_MODELS = setOf("a245", "a298")
+
+fun isDeepRouteSupported(model: String?): Boolean =
+    model?.substringAfterLast('.')?.lowercase() !in NO_DEEP_ROUTE_MODELS
+
 /** SmartPlan is on if any of the three values is its smart code (python-roborock is_smart_mode_set). */
 fun isSmartModeSet(fanPower: Int?, waterBoxMode: Int?, mopMode: Int?): Boolean =
     fanPower == VacuumFanPower.SMART || waterBoxMode == WaterBoxMode.SMART || mopMode == MopRoute.SMART
