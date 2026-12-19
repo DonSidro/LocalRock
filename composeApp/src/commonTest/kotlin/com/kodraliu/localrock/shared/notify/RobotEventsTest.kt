@@ -159,4 +159,34 @@ class RobotEventsTest {
         )
         assertEquals("Cleaning finished", RobotEvent.CleanFinished(null, 0).toNotification("d1", "S8").body)
     }
+
+    @Test
+    fun a_problem_already_there_when_watching_starts_is_current() {
+        assertEquals(
+            RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY),
+            docked.copy(dockErrorStatus = DockErrorCodes.WATER_EMPTY).currentProblem(),
+        )
+    }
+
+    @Test
+    fun nothing_wrong_or_nothing_known_is_no_problem() {
+        assertEquals(null, docked.currentProblem())
+        assertEquals(null, VacuumStatus().currentProblem())
+    }
+
+    @Test
+    fun a_robot_error_and_a_dock_problem_are_both_shown() {
+        assertEquals(
+            "Main brush jammed · Clean water tank empty",
+            RobotProblem(errorCode = 5, dockCode = DockErrorCodes.WATER_EMPTY).text,
+        )
+        assertEquals("Clean water tank empty", RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY).text)
+    }
+
+    @Test
+    fun a_stopped_robot_is_urgent_and_dock_upkeep_is_not() {
+        assertEquals(true, RobotProblem(errorCode = 8, dockCode = 0).urgent)
+        assertEquals(true, RobotProblem(errorCode = 8, dockCode = DockErrorCodes.WATER_EMPTY).urgent)
+        assertEquals(false, RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY).urgent)
+    }
 }
