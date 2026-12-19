@@ -43,11 +43,14 @@ class SettingsLogicTest {
     }
 
     @Test
-    fun maintenance_reads_normal_until_a_supply_runs_out() {
+    fun maintenance_reads_normal_until_a_supply_is_low() {
         assertEquals("Normal", maintenanceDetail(null))
         assertEquals("Normal", maintenanceDetail(ConsumableStatus(mainBrushWorkTime = 3600)))
         assertTrue(suppliesDue(ConsumableStatus(sensorDirtyTime = ConsumableStatus.SENSOR_LIFETIME_S)))
         assertTrue(suppliesDue(ConsumableStatus(strainerWorkTime = 200)))
+        // 19% left on the sensors is warning level, as the rings show
+        assertTrue(suppliesDue(ConsumableStatus(sensorDirtyTime = ConsumableStatus.SENSOR_LIFETIME_S * 81 / 100)))
+        assertFalse(suppliesDue(ConsumableStatus(sensorDirtyTime = ConsumableStatus.SENSOR_LIFETIME_S * 70 / 100)))
         assertEquals(SettingsStrings.MAINTENANCE_DUE, maintenanceDetail(ConsumableStatus(filterWorkTime = ConsumableStatus.FILTER_LIFETIME_S + 1)))
     }
 

@@ -10,6 +10,10 @@ import com.kodraliu.localrock.shared.vacuum.CleanTimer
 import com.kodraliu.localrock.shared.vacuum.ConsumableStatus
 import com.kodraliu.localrock.shared.vacuum.DockChoice
 import com.kodraliu.localrock.shared.vacuum.DockOptions
+import com.kodraliu.localrock.shared.vacuum.SupplyLevel
+import com.kodraliu.localrock.shared.vacuum.supplyLevel
+import com.kodraliu.localrock.shared.vacuum.supplyLife
+import com.kodraliu.localrock.shared.vacuum.visibleSupplies
 import com.kodraliu.localrock.shared.vacuum.VacuumStateCodes
 import com.kodraliu.localrock.shared.vacuum.FeatureSection
 import com.kodraliu.localrock.shared.vacuum.inSection
@@ -34,20 +38,16 @@ internal fun nextCleaningToday(timers: List<CleanTimer>, now: LocalDateTime): Pa
 internal fun schedulesDetail(next: Pair<Int, Int>?): String =
     next?.let { (h, m) -> SettingsStrings.SCHEDULES_NEXT.replace("{time}", clockText(h, m)) } ?: SettingsStrings.SCHEDULES_DETAIL
 
-/** True when any supply the robot reports has no life left, the official red-dot case. */
-internal fun suppliesDue(status: ConsumableStatus?): Boolean {
+/** True when any shown supply is at or below the warning level of the Maintenance rings (20% left). */
+internal fun suppliesDue(status: ConsumableStatus?, rollerMop: Boolean = false, collectOnlyDock: Boolean = false): Boolean {
     val s = status ?: return false
-    fun due(used: Long?, total: Long) = used != null && ConsumableStatus.percentLeft(used, total) == 0
-    return due(s.mainBrushWorkTime, ConsumableStatus.MAIN_BRUSH_LIFETIME_S) ||
-        due(s.sideBrushWorkTime, ConsumableStatus.SIDE_BRUSH_LIFETIME_S) ||
-        due(s.filterWorkTime, ConsumableStatus.FILTER_LIFETIME_S) ||
-        due(s.sensorDirtyTime, ConsumableStatus.SENSOR_LIFETIME_S) ||
-        due(s.cleaningBrushWorkTime, ConsumableStatus.CLEANING_BRUSH_LIFETIME_RUNS) ||
-        due(s.strainerWorkTime, ConsumableStatus.STRAINER_LIFETIME_RUNS)
+    return visibleSupplies(s, rollerMop, collectOnlyDock).any { supply ->
+        supply.used(s)?.let { supplyLevel(supplyLife(supply, it).percent) != SupplyLevel.OK } == true
+    }
 }
 
-internal fun maintenanceDetail(status: ConsumableStatus?): String =
-    if (suppliesDue(status)) SettingsStrings.MAINTENANCE_DUE else SettingsStrings.MAINTENANCE_NORMAL
+internal fun maintenanceDetail(status: ConsumableStatus?, rollerMop: Boolean = false, collectOnlyDock: Boolean = false): String =
+    if (suppliesDue(status, rollerMop, collectOnlyDock)) SettingsStrings.MAINTENANCE_DUE else SettingsStrings.MAINTENANCE_NORMAL
 
 /** The Robot Voice row subtitle: the volume level when known. */
 internal fun robotVoiceDetail(volume: Int?): String =

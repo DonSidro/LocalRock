@@ -93,6 +93,7 @@ fun VacuumSettingsScreen(
     val now = Instant.fromEpochSeconds(currentEpochSeconds()).toLocalDateTime(TimeZone.currentSystemDefault())
     val (duration, area) = lastCleanFigures(lastCleanRecord(history) ?: newestRun, status.cleanArea, status.cleanTime)
     // Decided from what the robot advertises, known on open, so these rows never pop in after the reads.
+    val supplyWarning = suppliesDue(consumables, caps.advertised.rollerMop, caps.hasAutoEmptySettings)
     val floorRows = viewModel.betaFeatureDefs.collectAsState().value.any { it.section == FeatureSection.FLOOR } || floorFeatureGroups(betaFeatures).isNotEmpty()
     val obstacleRows = viewModel.betaFeatureDefs.collectAsState().value.any { it.section == FeatureSection.OBSTACLE } || betaFeatures.inSection(FeatureSection.OBSTACLE).isNotEmpty()
 
@@ -106,8 +107,8 @@ fun VacuumSettingsScreen(
         }
         item {
             SettingGroup {
-                SettingsCategoryRow(Icons.Default.Build, if (suppliesDue(consumables)) AppColors.Warn else AppColors.Good,
-                    SettingsStrings.MAINTENANCE, maintenanceDetail(consumables)) { onNavigate(VacuumMaintenance) }
+                SettingsCategoryRow(Icons.Default.Build, if (supplyWarning) AppColors.Warn else AppColors.Good,
+                    SettingsStrings.MAINTENANCE, if (supplyWarning) SettingsStrings.MAINTENANCE_DUE else SettingsStrings.MAINTENANCE_NORMAL) { onNavigate(VacuumMaintenance) }
             }
         }
         val cleaningRows = listOfNotNull(
