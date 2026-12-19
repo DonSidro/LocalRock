@@ -43,11 +43,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.runtime.mutableIntStateOf
+import com.kodraliu.localrock.shared.vacuum.ObstaclePhotoData
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,38 +87,46 @@ import com.kodraliu.localrock.shared.vacuum.workingTimesHelp
 import com.kodraliu.localrock.ui.AppColors
 import com.kodraliu.localrock.ui.adaptive.CenteredContent
 import com.kodraliu.localrock.ui.strings.SecondaryStrings
-import kotlinx.coroutines.launch
 
 @Composable
 fun VacuumHistoryScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
     val repository = viewModel.repository
     val mapRotation by viewModel.mapRotation.collectAsState()
     val capabilities by viewModel.capabilities.collectAsState()
-    val scope = rememberCoroutineScope()
     val cleanHistory by repository.cleanHistory.collectAsState()
     val cleanSummary by repository.cleanSummary.collectAsState()
     val rooms by repository.rooms.collectAsState()
-    LaunchedEffect(Unit) {
-        runCatching { repository.fetchCleanHistory() }
-        runCatching { repository.fetchCleanSummary() }
+    var reload by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var loadFailed by remember { mutableStateOf(false) }
+    val linkUp by viewModel.linkUp.collectAsState()
+    LaunchedEffect(reload) {
+        loading = true
+        // The first read waits for the robot link, so it does not fail while MQTT is still coming up.
+        runCatching { viewModel.awaitLink() }
+        loadFailed = runCatching {
+            repository.fetchCleanHistory()
+            repository.fetchCleanSummary()
+        }.isFailure
+        loading = false
     }
+    // A failed load tries again when the connection comes back.
+    LaunchedEffect(linkUp) { if (linkUp && loadFailed) reload++ }
     HistoryScreen(
         records = cleanHistory,
         summary = cleanSummary,
+        loading = loading,
+        loadFailed = loadFailed,
         cruiseTabSupported = capabilities.cruiseHistory,
         dirtMapSupported = capabilities.dirtMap,
+        loadObstaclePhoto = { repository.fetchObstaclePhoto(it) },
         loadMap = { repository.fetchCleanRecordMap(it) },
         loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
         mapRotation = mapRotation,
         loadTimeline = repository::fetchCleanTimeline,
         roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
         knownRooms = rooms,
-        onRefresh = {
-            scope.launch {
-                runCatching { repository.fetchCleanHistory() }
-                runCatching { repository.fetchCleanSummary() }
-            }
-        },
+        onRefresh = { reload++ },
         onBack = onBack,
     )
 }
@@ -126,6 +137,9 @@ internal fun HistoryScreen(
     records: List<CleanRecord>,
     summary: CleanSummary?,
     cruiseTabSupported: Boolean,
+    loading: Boolean,
+    loadFailed: Boolean,
+    loadObstaclePhoto: suspend (String) -> ObstaclePhotoData,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
     loadThumbnails: suspend (taskId: Long, x: Int, y: Int) -> List<PatrolThumbnail>,
     mapRotation: Int,
@@ -178,7 +192,7 @@ internal fun HistoryScreen(
                 if (open.isCruise) {
                     CruiseRecordDetail(open, loadMap, loadThumbnails, mapRotation, Modifier.padding(padding))
                 } else {
-                    CleanRecordDetail(open, loadMap, loadTimeline, roomName, knownRooms, mapRotation, dirtMapSupported, Modifier.padding(padding))
+                    CleanRecordDetail(open, loadMap, loadObstaclePhoto, loadTimeline, roomName, knownRooms, mapRotation, dirtMapSupported, Modifier.padding(padding))
                 }
             } else {
                 LazyColumn(contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -189,7 +203,7 @@ internal fun HistoryScreen(
                         item { HistoryTabs(showCruise, onSelect = { cruiseTab = it }) }
                     }
                     if (shown.isEmpty()) {
-                        item { EmptyHistory(onRefresh) }
+                        item { EmptyHistory(loading, loadFailed, onRefresh) }
                     }
                     items(shown, key = { it.beginEpoch }) { record ->
                         HistoryRow(record, onClick = { selected = record })
@@ -287,14 +301,23 @@ private fun HistoryTabs(cruise: Boolean, onSelect: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun EmptyHistory(onRefresh: () -> Unit) {
+private fun EmptyHistory(loading: Boolean, loadFailed: Boolean, onRefresh: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(SecondaryStrings.NO_RECORDS, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(onClick = onRefresh) { Text(SecondaryStrings.LOAD_HISTORY) }
+        when {
+            loading -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            loadFailed -> {
+                Text(SecondaryStrings.HISTORY_LOAD_FAILED, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onRefresh) { Text(SecondaryStrings.RETRY) }
+            }
+            else -> {
+                Text(SecondaryStrings.NO_RECORDS, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onRefresh) { Text(SecondaryStrings.LOAD_HISTORY) }
+            }
+        }
     }
 }
 
@@ -332,10 +355,12 @@ private fun HistoryRow(record: CleanRecord, onClick: () -> Unit) {
 }
 
 /** Pinned result card with Hide/Details over the timeline, map when collapsed, and the time and area footer. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CleanRecordDetail(
     record: CleanRecord,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
+    loadObstaclePhoto: suspend (String) -> ObstaclePhotoData,
     loadTimeline: suspend (CleanRecord) -> List<CleanTimelineStep>?,
     roomName: (Int) -> String?,
     knownRooms: List<ParsedMapRoom>,
@@ -350,6 +375,7 @@ private fun CleanRecordDetail(
     var map by remember(record.beginEpoch) { mutableStateOf<ParsedMap?>(null) }
     var failed by remember(record.beginEpoch) { mutableStateOf(false) }
     var dirtMode by remember(record.beginEpoch) { mutableStateOf(false) }
+    var openObstacle by remember(record.beginEpoch) { mutableStateOf<MapObstacle?>(null) }
     val dirt = remember(map) { map?.dirtLayer() }
     val dirtToggle = showsDirtMapToggle(dirtMapSupported, dirt)
     val playback = remember(record.beginEpoch) { PathPlayback() }
@@ -379,7 +405,7 @@ private fun CleanRecordDetail(
                     map != null -> Box(Modifier.fillMaxSize()) {
                         // While a replay runs, the route and robot come from the overlay as they move.
                         VacuumMapImage(
-                            if (playback.active) routeless!! else named!!, emptyList(), onRoomTap = {}, onObstacleTap = {}, is3D = false,
+                            if (playback.active) routeless!! else named!!, emptyList(), onRoomTap = {}, onObstacleTap = { openObstacle = it }, is3D = false,
                             yawDegrees = mapRotation.toFloat(), onYawBy = {}, tiltDegrees = 0f, onTiltBy = {},
                             modifier = Modifier.fillMaxSize().padding(8.dp),
                             viewportScope = record.beginEpoch,
@@ -454,6 +480,11 @@ private fun CleanRecordDetail(
                 BigStat(time, timeUnit, SecondaryStrings.CLEANING_TIME, centred = true)
                 BigStat(area, areaUnit, SecondaryStrings.CLEANING_AREA, centred = true)
             }
+        }
+    }
+    openObstacle?.let { obstacle ->
+        ModalBottomSheet(onDismissRequest = { openObstacle = null }) {
+            ObstacleSheetContent(obstacle, loadPhoto = loadObstaclePhoto)
         }
     }
 }

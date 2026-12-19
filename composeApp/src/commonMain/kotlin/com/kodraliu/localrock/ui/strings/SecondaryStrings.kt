@@ -13,6 +13,7 @@ object SecondaryStrings {
     const val TAB_CLEANING = "Cleaning" // verified
     const val TAB_CRUISE = "Cruise" // verified
     const val NO_RECORDS = "No records" // verified
+    const val HISTORY_LOAD_FAILED = "Couldn't load history" // inferred
     const val HIDE = "Hide" // verified
     const val DETAILS = "Details" // verified
     const val CLEANING_TIME = "Cleaning Time" // verified

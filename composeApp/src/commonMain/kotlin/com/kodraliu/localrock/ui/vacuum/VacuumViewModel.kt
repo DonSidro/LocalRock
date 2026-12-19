@@ -90,6 +90,11 @@ class VacuumViewModel(
     private val serverFeatureInfo = device.featureSet
     val repository: VacuumRepository = container.vacuumRepositoryFor(device)
 
+    /** True while the MQTT link to the robot is up. */
+    val linkUp: StateFlow<Boolean> get() = container.mqttClient.connected
+
+    suspend fun awaitLink() = container.awaitMqttConnected()
+
     // The robot's own flags win; the server's record is the fallback until the robot has answered
     // app_get_init_status. A robot paired through the local server has no record there at all, so
     // without its answer every option gated on a flag stays hidden.
