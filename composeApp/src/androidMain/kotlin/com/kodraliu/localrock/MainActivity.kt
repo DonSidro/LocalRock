@@ -10,6 +10,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.shared.notify.RobotNotifications
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -29,6 +31,21 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 container.backgroundWatchWanted.collect { wanted ->
                     RobotMonitorService.sync(this@MainActivity, wanted)
+                }
+            }
+        }
+
+        // Routine shortcuts follow the robot opened last, which is the one the static shortcuts act on.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                container.appSettings.lastOpenedDuid.collectLatest {
+                    try {
+                        publishRoutineShortcuts(this@MainActivity, container.quickActions.routines(null))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        println("[VacLocal] routine shortcuts not updated: ${e.message}")
+                    }
                 }
             }
         }

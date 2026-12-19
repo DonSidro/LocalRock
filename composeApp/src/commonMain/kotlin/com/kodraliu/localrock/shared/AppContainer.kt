@@ -28,6 +28,10 @@ import com.kodraliu.localrock.shared.notify.RobotProblem
 import com.kodraliu.localrock.shared.notify.RobotProgress
 import com.kodraliu.localrock.shared.notify.platformRobotNotifier
 import com.kodraliu.localrock.shared.notify.toNotification
+import com.kodraliu.localrock.shared.quick.QuickActionHost
+import com.kodraliu.localrock.shared.quick.QuickActions
+import com.kodraliu.localrock.shared.quick.RobotLink
+import com.kodraliu.localrock.shared.quick.SessionRobotLink
 import com.kodraliu.localrock.shared.settings.AppSettings
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
 import com.kodraliu.localrock.shared.vacuum.VacuumSession
@@ -471,6 +475,40 @@ class AppContainer(
             withTimeoutOrNull(PROBE_LINK_RETRY_DELAY_MS) { mqttClient.connected.first { !it } }
         }
     }
+
+    /** Siri, Shortcuts and launcher shortcuts: one command at a time, each on a session of its own. */
+    val quickActions: QuickActions = QuickActions(object : QuickActionHost {
+        override val isSignedIn get() = authRepository.userData.value != null
+        override val isDemo get() = this@AppContainer.isDemo
+        override val lastOpenedDuid get() = appSettings.lastOpenedDuid.value
+
+        override suspend fun devices(refresh: Boolean): List<Device> {
+            if (refresh || deviceRepository.devices.value.isEmpty()) deviceRepository.refresh()
+            return deviceRepository.devices.value
+        }
+
+        override suspend fun connect(device: Device): RobotLink {
+            ensureMqttConnected()
+            if (!mqttClient.connected.value) throw MqttClientException("MQTT link is down")
+            val session = sessionFor(device, VacuumSession.QUICK_ACTION_REQUEST_IDS)
+            try {
+                session.start()
+            } catch (e: Throwable) {
+                withContext(NonCancellable) { session.close() }
+                throw e
+            }
+            return SessionRobotLink(session)
+        }
+
+        override suspend fun roomNames(): Map<Long, String> {
+            if (deviceRepository.home.value == null) deviceRepository.refresh()
+            return deviceRepository.home.value?.rooms.orEmpty().associate { it.id to it.name }
+        }
+
+        override fun savedCleanOrder(duid: String, mapFlag: Int) = appSettings.cleanOrder(duid, mapFlag)
+        override suspend fun routines(duid: String) = deviceRepository.scenes(duid)
+        override suspend fun runRoutine(sceneId: Long) = deviceRepository.runScene(sceneId)
+    })
 
     fun vacuumRepositoryFor(device: Device): VacuumRepository {
         val ud = authRepository.userData.value
