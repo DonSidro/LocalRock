@@ -104,6 +104,8 @@ data class RouteGates(
     val carefulSlow: Boolean,
     val fast: Boolean,
     val twoRoutesOnly: Boolean,
+    /** False on models whose firmware refuses MopRoute.DEEP (301). */
+    val deep: Boolean = true,
 )
 
 private const val CLEAN_EFFICIENCY_BIT = 108 // NFS CleanEfficiency
@@ -126,6 +128,7 @@ fun routeGates(model: String?, featureSet: String?, newFeatureSet: String?): Rou
     carefulSlow = robotNewFeatureBit(featureSet, CAREFUL_SLOW_RNF_BIT) ?: true,
     fast = isFastRouteSupported(newFeatureSet),
     twoRoutesOnly = model?.substringAfterLast('.') in TWO_ROUTE_MODELS,
+    deep = isDeepRouteSupported(model),
 )
 
 /**
@@ -140,7 +143,7 @@ fun routeOptions(gates: RouteGates, mopOnly: Boolean): List<RouteOption> {
     return buildList {
         if (gates.fast) add(fast)
         add(standard)
-        if (!gates.cleanEfficiency) add(RouteOption(MopRoute.DEEP, RouteName.DEEP))
+        if (!gates.cleanEfficiency && gates.deep) add(RouteOption(MopRoute.DEEP, RouteName.DEEP))
         if (gates.carefulSlow) add(RouteOption(MopRoute.DEEP_PLUS, if (gates.cleanEfficiency) RouteName.DEEP else RouteName.DEEP_PLUS))
     }
 }
