@@ -29,4 +29,15 @@ class ErrorLabelsTest {
         assertEquals("Drain error", DockErrorCodes.describe(49))
         assertEquals("Dock dust duct blocked", DockErrorCodes.describe(34))
     }
+
+    @Test
+    fun modernHardwareErrorsHaveSpecificLabels() {
+        assertEquals("Wheel motor temperature protection. Wait before resuming.", VacuumErrorCodes.describe(141))
+        assertEquals("Wheel motor temperature protection. Wait before resuming.", VacuumErrorCodes.describe(143))
+        assertEquals("Dock water heating error", VacuumErrorCodes.describe(151))
+        assertEquals("Dock dust collection fan error", VacuumErrorCodes.describe(160))
+        assertEquals("Height sensor error", VacuumErrorCodes.describe(164))
+        assertEquals("Climbing arm error", VacuumErrorCodes.describe(171))
+        assertEquals("Climbing arm error", VacuumErrorCodes.describe(172))
+    }
 }

@@ -46,6 +46,7 @@ object ProductCatalog {
         "roborock.vacuum.a30" to "Roborock G10",
         "roborock.vacuum.a307" to "Roborock Saros 20 Flow",
         "roborock.vacuum.a326" to "Roborock Qrevo S Pro Series",
+        "roborock.vacuum.a389" to "Roborock Robotic Vacuum Cleaner",
         "roborock.vacuum.a34" to "Roborock Q5",
         "roborock.vacuum.a38" to "Roborock Q7 Max",
         "roborock.vacuum.a40" to "Roborock Q7",

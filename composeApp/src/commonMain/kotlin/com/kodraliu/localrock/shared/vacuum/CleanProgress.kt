@@ -51,9 +51,11 @@ data class CleanProgress(
  */
 internal val MID_JOB_STATES = setOf(
     VacuumStateCodes.RETURNING_HOME,
+    VacuumStateCodes.DOCKING,
     VacuumStateCodes.CHARGING,
     VacuumStateCodes.CHARGING_COMPLETE,
     VacuumStateCodes.WASHING_MOP,
+    VacuumStateCodes.WASHING_MOP_ALT,
     VacuumStateCodes.GOING_TO_WASH_MOP,
     VacuumStateCodes.DRYING_MOP,
     VacuumStateCodes.EMPTYING_BIN,
