@@ -48,4 +48,27 @@ class CleanRecordLabelsTest {
         assertEquals("29.9k m²", totalAreaLabel(29_927_845_000))
         assertEquals("812 m²", totalAreaLabel(812_300_000))
     }
+
+    @Test
+    fun dustCountAndExtendedStartScopeAndFinishLabelsFollowTheOfficialTable() {
+        val multiDust = scheduled.copy(dustCollectionCount = 3, cleanType = 3, startType = 804)
+        assertEquals(
+            listOf("Siri", "Rooms", "Dust collected", "Mop wash x 17"),
+            cleanRecordTags(multiDust, showDustCount = false),
+        )
+        assertEquals(
+            listOf("Siri", "Rooms", "Auto-empty x 3", "Mop wash x 17"),
+            cleanRecordTags(multiDust, showDustCount = true),
+        )
+        assertEquals("Zones", cleanTypeLabel(2))
+        assertEquals("Quick Mapping", cleanTypeLabel(4))
+        assertEquals("Routines", startTypeLabel(101))
+        assertEquals("Widget", startTypeLabel(824))
+        assertEquals("Cruise completed", finishReasonLabel(scheduled.copy(finishReason = 114)))
+        assertEquals("Cruise failed", finishReasonLabel(interrupted.copy(finishReason = 115)))
+        assertEquals("Pet found", finishReasonLabel(scheduled.copy(finishReason = 116)))
+        assertEquals("Pet search failed", finishReasonLabel(interrupted.copy(finishReason = 117)))
+        assertEquals("Finished cleaning", finishReasonLabel(scheduled.copy(finishReason = 78)))
+        assertEquals("Cleaning interrupted by user", finishReasonLabel(interrupted.copy(finishReason = 122)))
+    }
 }

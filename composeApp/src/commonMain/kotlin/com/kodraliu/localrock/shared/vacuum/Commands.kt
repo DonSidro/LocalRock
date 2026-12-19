@@ -21,14 +21,24 @@ suspend fun VacuumSession.appCharge(): V1Response = sendCommand("app_charge")
 
 suspend fun VacuumSession.appRooms(): V1Response = sendCommand("get_room_mapping")
 
-suspend fun VacuumSession.appSegmentClean(roomIds: List<Int>, repeat: Int = 1): V1Response {
+internal fun segmentCleanParams(
+    roomIds: List<Int>,
+    repeat: Int = 1,
+    cleanOrderMode: Int? = null,
+): List<JsonObject> {
     val segments = JsonArray(roomIds.map { JsonPrimitive(it) })
-    val params = listOf(JsonObject(mapOf(
-        "segments" to segments,
-        "repeat" to JsonPrimitive(repeat),
-    )))
-    return sendCommand("app_segment_clean", params)
+    return listOf(JsonObject(buildMap {
+        put("segments", segments)
+        put("repeat", JsonPrimitive(repeat))
+        if (cleanOrderMode != null) put("clean_order_mode", JsonPrimitive(cleanOrderMode))
+    }))
 }
+
+suspend fun VacuumSession.appSegmentClean(
+    roomIds: List<Int>,
+    repeat: Int = 1,
+    cleanOrderMode: Int? = null,
+): V1Response = sendCommand("app_segment_clean", segmentCleanParams(roomIds, repeat, cleanOrderMode))
 
 suspend fun VacuumSession.setCustomMode(level: Int): V1Response =
     sendCommand("set_custom_mode", listOf(JsonPrimitive(level)))
@@ -117,34 +127,44 @@ suspend fun VacuumSession.appZonedClean(zones: List<ZoneRect>): V1Response =
 suspend fun VacuumSession.getTimer(): V1Response = sendCommand("get_timer")
 
 /**
- * Creates or replaces a schedule. [settings] ride in the action object; with none chosen it is the
- * `{}` this always sent.
+ * Creates or replaces a legacy `set_timer` schedule (`[[id, [cron, ["start_clean", {...}]]]]`).
+ * Legacy firmware creates timers enabled; when [enabled] is false, `upd_timer` disables it immediately after.
  */
-suspend fun VacuumSession.setTimer(
+internal fun legacySetTimerParams(
     id: String,
-    enabled: Boolean,
     cron: String,
     settings: TimerSettings = TimerSettings(),
-): V1Response =
-    sendCommand("set_timer", listOf(JsonArray(listOf(
-        JsonPrimitive(id),
-        JsonArray(listOf(
-            JsonPrimitive(if (enabled) "on" else "off"),
-            JsonArray(listOf(
-                JsonPrimitive(cron),
-                JsonArray(listOf(JsonPrimitive("start_clean"), settings.toActionObject())),
-            )),
-        )),
-    ))))
+): List<JsonElement> = listOf(JsonArray(listOf(
+    JsonPrimitive(id),
+    JsonArray(listOf(
+        JsonPrimitive(cron),
+        JsonArray(listOf(JsonPrimitive("start_clean"), settings.toActionObject())),
+    )),
+)))
+
+suspend fun VacuumSession.setTimer(
+    id: String,
+    enabled: Boolean = true,
+    cron: String,
+    settings: TimerSettings = TimerSettings(),
+): V1Response {
+    val resp = sendCommand("set_timer", legacySetTimerParams(id, cron, settings))
+    if (!enabled && resp.error == null) {
+        updTimer(id, false)
+    }
+    return resp
+}
 
 suspend fun VacuumSession.delTimer(id: String): V1Response =
     sendCommand("del_timer", listOf(JsonPrimitive(id)))
 
+internal fun legacyUpdTimerParams(id: String, enabled: Boolean): List<JsonElement> = listOf(
+    JsonPrimitive(id),
+    JsonPrimitive(if (enabled) "on" else "off"),
+)
+
 suspend fun VacuumSession.updTimer(id: String, enabled: Boolean): V1Response =
-    sendCommand("upd_timer", listOf(JsonArray(listOf(
-        JsonPrimitive(id),
-        JsonPrimitive(if (enabled) "on" else "off"),
-    ))))
+    sendCommand("upd_timer", legacyUpdTimerParams(id, enabled))
 
 /** Decides get/set/upd/del_timer vs get/set/upd/del_server_timer; see [usesServerTimer]. */
 suspend fun VacuumSession.getInitStatus(): V1Response = sendCommand("app_get_init_status")
@@ -248,25 +268,30 @@ suspend fun VacuumSession.setCleanSequenceType(
 suspend fun VacuumSession.appSetDryerStatus(on: Boolean): V1Response =
     sendCommandRaw("app_set_dryer_status", JsonObject(mapOf("status" to JsonPrimitive(if (on) 1 else 0))))
 
-suspend fun VacuumSession.getCarpetCleanMode(): V1Response = sendCommand("get_carpet_clean_mode")
+suspend fun VacuumSession.getCarpetCleanMode(): V1Response =
+    sendCommandRaw("get_carpet_clean_mode", EMPTY_INBUILT_WATER_TANK_PARAMS)
 // A bare object like the official app; a Curv 2 Flow refuses the list form ("param is not an object").
 suspend fun VacuumSession.setCarpetCleanMode(mode: Int): V1Response =
     sendCommandRaw("set_carpet_clean_mode", JsonObject(mapOf("carpet_clean_mode" to JsonPrimitive(mode))))
 
 
-suspend fun VacuumSession.getWashTowelMode(): V1Response = sendCommand("get_wash_towel_mode")
+suspend fun VacuumSession.getWashTowelMode(): V1Response =
+    sendCommandRaw("get_wash_towel_mode", EMPTY_INBUILT_WATER_TANK_PARAMS)
 suspend fun VacuumSession.setWashTowelMode(mode: Int): V1Response =
     sendCommandRaw("set_wash_towel_mode", JsonObject(mapOf("wash_mode" to JsonPrimitive(mode))))
 
-suspend fun VacuumSession.getSmartWashParams(): V1Response = sendCommand("get_smart_wash_params")
+suspend fun VacuumSession.getSmartWashParams(): V1Response =
+    sendCommandRaw("get_smart_wash_params", EMPTY_INBUILT_WATER_TANK_PARAMS)
 suspend fun VacuumSession.setSmartWashParams(settings: SmartWashSettings): V1Response =
     sendCommandRaw("set_smart_wash_params", encodeSmartWashParams(settings))
 
-suspend fun VacuumSession.getDryerSetting(): V1Response = sendCommand("app_get_dryer_setting")
+suspend fun VacuumSession.getDryerSetting(): V1Response =
+    sendCommandRaw("app_get_dryer_setting", EMPTY_INBUILT_WATER_TANK_PARAMS)
 
 suspend fun VacuumSession.setDryerSetting(body: JsonObject): V1Response = sendCommandRaw("app_set_dryer_setting", body)
 
-suspend fun VacuumSession.getWashWaterTemperature(): V1Response = sendCommand("get_wash_water_temperature")
+suspend fun VacuumSession.getWashWaterTemperature(): V1Response =
+    sendCommandRaw("get_wash_water_temperature", EMPTY_INBUILT_WATER_TANK_PARAMS)
 suspend fun VacuumSession.setWashWaterTemperature(value: Int): V1Response =
     sendCommandRaw("set_wash_water_temperature", JsonObject(mapOf("values" to JsonPrimitive(value))))
 
@@ -277,19 +302,23 @@ suspend fun VacuumSession.setValleyElectricityTimer(startHour: Int, startMinute:
     ))
 suspend fun VacuumSession.closeValleyElectricityTimer(): V1Response = sendCommand("close_valley_electricity_timer")
 
-suspend fun VacuumSession.getDustCollectionMode(): V1Response = sendCommand("get_dust_collection_mode")
+suspend fun VacuumSession.getDustCollectionMode(): V1Response =
+    sendCommandRaw("get_dust_collection_mode", EMPTY_INBUILT_WATER_TANK_PARAMS)
 suspend fun VacuumSession.setDustCollectionMode(mode: Int): V1Response =
     sendCommandRaw("set_dust_collection_mode", JsonObject(mapOf("mode" to JsonPrimitive(mode))))
 
 
+internal fun dndTimerParams(startHour: Int, startMinute: Int, endHour: Int, endMinute: Int): List<JsonPrimitive> =
+    listOf(
+        JsonPrimitive(startHour),
+        JsonPrimitive(startMinute),
+        JsonPrimitive(endHour),
+        JsonPrimitive(endMinute),
+    )
+
 suspend fun VacuumSession.getDndTimer(): V1Response = sendCommand("get_dnd_timer")
 suspend fun VacuumSession.setDndTimer(startHour: Int, startMinute: Int, endHour: Int, endMinute: Int): V1Response =
-    sendCommand("set_dnd_timer", listOf(JsonObject(mapOf(
-        "start_hour" to JsonPrimitive(startHour),
-        "start_minute" to JsonPrimitive(startMinute),
-        "end_hour" to JsonPrimitive(endHour),
-        "end_minute" to JsonPrimitive(endMinute),
-    ))))
+    sendCommand("set_dnd_timer", dndTimerParams(startHour, startMinute, endHour, endMinute))
 suspend fun VacuumSession.closeDndTimer(): V1Response = sendCommand("close_dnd_timer")
 
 
@@ -299,8 +328,24 @@ suspend fun VacuumSession.getMultiMapsList(): V1Response = sendCommand("get_mult
 suspend fun VacuumSession.checkHomesecPassword(passwordMd5Hex: String): V1Response =
     sendCommandRaw("check_homesec_password", JsonObject(mapOf("password" to JsonPrimitive(passwordMd5Hex))))
 
-suspend fun VacuumSession.setHomesecPassword(passwordMd5Hex: String): V1Response =
-    sendCommandRaw("set_homesec_password", JsonObject(mapOf("password" to JsonPrimitive(passwordMd5Hex))))
+internal fun homesecPasswordParams(
+    newPasswordMd5Hex: String,
+    oldPasswordMd5Hex: String = "",
+    enabled: Boolean = true,
+): JsonObject = JsonObject(mapOf(
+    "enable_password" to JsonPrimitive(if (enabled) 1 else 0),
+    "old_password" to JsonPrimitive(oldPasswordMd5Hex),
+    "new_password" to JsonPrimitive(newPasswordMd5Hex),
+))
+
+suspend fun VacuumSession.setHomesecPassword(
+    newPasswordMd5Hex: String,
+    oldPasswordMd5Hex: String = "",
+    enabled: Boolean = true,
+): V1Response = sendCommandRaw(
+    "set_homesec_password",
+    homesecPasswordParams(newPasswordMd5Hex, oldPasswordMd5Hex, enabled),
+)
 
 suspend fun VacuumSession.resetHomesecPassword(): V1Response = sendCommand("reset_homesec_password")
 
