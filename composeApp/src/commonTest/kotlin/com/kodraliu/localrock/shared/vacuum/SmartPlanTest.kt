@@ -76,4 +76,13 @@ class SmartPlanTest {
             encodeCleanMotorModeParams(VacuumFanPower.SMART, WaterBoxMode.SMART, MopRoute.SMART).toString(),
         )
     }
+
+    @Test
+    fun deep_route_is_hidden_on_models_that_reject_code_301() {
+        assertFalse(isDeepRouteSupported("roborock.vacuum.a245"))
+        assertFalse(isDeepRouteSupported("roborock.vacuum.a298"))
+        assertFalse(isDeepRouteSupported("a298"))
+        assertTrue(isDeepRouteSupported("roborock.vacuum.a101"))
+        assertTrue(isDeepRouteSupported(null))
+    }
 }
