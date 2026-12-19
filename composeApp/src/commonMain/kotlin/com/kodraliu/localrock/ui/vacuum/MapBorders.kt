@@ -1,6 +1,7 @@
 package com.kodraliu.localrock.ui.vacuum
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Path
 
 // Flat map look, tuned in one place. Widths are in grid cells (a cell is 50 mm, roughly 4 to 6 screen px).
@@ -36,6 +37,9 @@ internal const val MAP_FRAME_FILL = 0.87f
 
 /** Background behind the map in the detail hero. */
 internal val MAP_HERO_BACKGROUND = Color(0xFF000000)
+
+/** Top inset that keeps the map picker chip (12dp margin, about 36dp tall) off the plan. */
+internal val MAP_CHIP_CLEARANCE = 52.dp
 
 /** The route on a map that is not being cleaned: a thin faint line, no wide band. */
 internal val MAP_IDLE_ROUTE_COLOR = Color(0x59FFFFFF)

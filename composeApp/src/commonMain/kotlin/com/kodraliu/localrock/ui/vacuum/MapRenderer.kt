@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -523,9 +524,9 @@ private fun drawOverlays(canvas: Canvas, map: ParsedMap, palette: MapPalette, dr
 }
 
 // Square dock, round robot: the two markers stay distinguishable without relying on colour.
-private fun drawMarkers(canvas: Canvas, map: ParsedMap, palette: MapPalette, yaw: Float = 0f, squash: Float = 1f) {
-    map.chargerMm?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.charger, palette.markerRing, square = true) } }
-    map.robotMm?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.robot, palette.markerRing, square = false, headingDegrees = p.angle + 180f) } }
+private fun drawMarkers(canvas: Canvas, map: ParsedMap, palette: MapPalette, yaw: Float = 0f, squash: Float = 1f, radius: Float = MARKER_RADIUS_CELLS) {
+    map.chargerMm?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.charger, palette.markerRing, square = true, radius = radius) } }
+    map.robotMm?.let { p -> upright(canvas, map, p, yaw, squash) { drawMarker(canvas, map, p, palette.robot, palette.markerRing, square = false, radius = radius, headingDegrees = p.angle + 180f) } }
 }
 
 /** Draws a marker undoing the map's turn and tilt around its own spot, so it stays upright on screen. */
@@ -560,7 +561,7 @@ internal fun DrawScope.drawRouteAndMarkers(
         scale(scale.toFloat(), scale.toFloat(), Offset.Zero)
     }) {
         if (route && map.pathMm.size >= 2) drawPath(drawContext.canvas, map, palette, faint = faintRoute)
-        drawMarkers(drawContext.canvas, map, palette, view.yawDegrees, view.squash)
+        drawMarkers(drawContext.canvas, map, palette, view.yawDegrees, view.squash, markerRadiusCells(scale * view.k, 9.dp.toPx(), 15.dp.toPx()))
     }
     // Numbered cruise pins stay upright and a constant size, so they are drawn in screen space.
     drawCruisePins(map, pinLabels) { cell -> view.toScreen(cell.x * scale, cell.y * scale) }
@@ -658,7 +659,7 @@ private fun drawMarker(
     color: Color,
     ring: Color,
     square: Boolean,
-    radius: Float = 5.5f,
+    radius: Float = MARKER_RADIUS_CELLS,
     headingDegrees: Float = 0f,
 ) {
 
@@ -717,4 +718,12 @@ private fun drawRobotBody(canvas: Canvas, c: Offset, r: Float, headingDegrees: F
     canvas.drawCircle(lidar, unit * 4f, stroke(ink))
     val button = Offset(c.x + unit * 10f * cos(rad), c.y - unit * 10f * sin(rad))
     canvas.drawCircle(button, unit * 2f, fill(ink.copy(alpha = 0.6f)))
+}
+
+internal const val MARKER_RADIUS_CELLS = 5.5f
+
+/** Marker radius in cells, kept between [minPx] and [maxPx] on screen so it never balloons on a small, zoomed-in map. */
+internal fun markerRadiusCells(pxPerCell: Float, minPx: Float, maxPx: Float): Float {
+    if (pxPerCell <= 0f) return MARKER_RADIUS_CELLS
+    return (MARKER_RADIUS_CELLS * pxPerCell).coerceIn(minPx, maxPx) / pxPerCell
 }

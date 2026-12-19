@@ -97,4 +97,15 @@ class WaterFlowAndRoutesTest {
         assertTrue(routeGates("roborock.vacuum.a84", null, null).twoRoutesOnly)
         assertTrue(routeGates(null, null, null).carefulSlow)
     }
+
+    @Test
+    fun modelsThatRefuseDeepNeverOfferCode301() {
+        listOf("roborock.vacuum.a245", "roborock.vacuum.a298").forEach { model ->
+            val gates = routeGates(model, null, null)
+            assertFalse(gates.deep)
+            assertFalse(MopRoute.DEEP in routeOptions(gates, mopOnly = true).map { it.code })
+            assertFalse(MopRoute.DEEP in routeOptions(gates, mopOnly = false).map { it.code })
+        }
+        assertTrue(MopRoute.DEEP in routeOptions(routeGates("roborock.vacuum.a101", null, null), mopOnly = true).map { it.code })
+    }
 }

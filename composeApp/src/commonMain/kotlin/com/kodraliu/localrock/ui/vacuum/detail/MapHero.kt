@@ -135,7 +135,8 @@ internal fun MapHeroSection(
                 onTiltBy = onTiltBy,
                 providedMapViewport = mapViewport,
                 faintRoute = faintRoute,
-                modifier = Modifier.fillMaxSize(),
+                // Below the map chip so it never covers the plan.
+                modifier = Modifier.fillMaxSize().padding(top = if (floorMaps.isNotEmpty()) MAP_CHIP_CLEARANCE else 0.dp),
             )
         } else {
             if (mapLoading) MapLoadingState(Modifier.fillMaxSize())
