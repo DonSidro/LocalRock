@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.shared.vacuum.camera
 
+import com.kodraliu.localrock.shared.vacuum.rethrowIfScopeCancelled
 import com.kodraliu.localrock.shared.webrtc.RtcPeer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ class CameraVoiceCall internal constructor(
     private val currentClientId: () -> String?,
     private val streaming: () -> Boolean,
     private val commandTimeoutMs: Long = 5_000,
+    private val initialSpeakerVolume: () -> Int? = { null },
 ) {
     private val _active = MutableStateFlow(false)
     val active: StateFlow<Boolean> = _active
@@ -31,6 +33,7 @@ class CameraVoiceCall internal constructor(
     val volumeBusy: StateFlow<Boolean> = _volumeBusy
     private var job: Job? = null
     private var volumeJob: Job? = null
+    private var remoteVoiceJob: Job? = null
     private var callPeer: RtcPeer? = null
     private var callClientId: String? = null
     private var blockedPeer: RtcPeer? = null
@@ -76,6 +79,14 @@ class CameraVoiceCall internal constructor(
                 withTimeout(commandTimeoutMs) { peer.startVoiceCall() }
                 currentCoroutineContext().ensureActive()
                 checkCurrent(peer, id)
+                initialSpeakerVolume()?.takeIf { it in 0..100 }?.let { initialVolume ->
+                    withTimeout(commandTimeoutMs) {
+                        acknowledge("set_voice_chat_volume", buildJsonObject { put("volume", initialVolume) })
+                        _speakerVolume.value = initialVolume
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                checkCurrent(peer, id)
                 _microphoneMuted.value = false
                 _remoteAudioMuted.value = false
                 _active.value = true
@@ -86,7 +97,8 @@ class CameraVoiceCall internal constructor(
                 _error.value = "Call setup timed out. End video and reconnect before retrying."
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { // exception-policy: worker-boundary
+                e.rethrowIfScopeCancelled()
                 _error.value = "The voice call could not start. Video remains available."
             } finally {
                 peer.stopVoiceCall()
@@ -95,13 +107,15 @@ class CameraVoiceCall internal constructor(
                 _remoteAudioMuted.value = true
                 _busy.value = true
                 volumeJob?.cancel()
+                remoteVoiceJob?.cancel()
                 withContext(NonCancellable) {
                     volumeJob?.join()
+                    remoteVoiceJob?.join()
                     if (requested) try {
                         withTimeout(commandTimeoutMs) {
-                            if (owner() == id) acknowledge("stop_voice_chat")
+                            if (owner() == id) acknowledge("stop_voice_chat", JsonObject(emptyMap()))
                         }
-                    } catch (_: Exception) {
+                    } catch (_: Exception) { // exception-policy: worker-boundary
                         blockedPeer = peer
                         _error.value = "Phone audio is off, but the robot did not confirm call cleanup. End video before retrying."
                     }
@@ -125,6 +139,7 @@ class CameraVoiceCall internal constructor(
         _microphoneMuted.value = true
         _remoteAudioMuted.value = true
         volumeJob?.cancel()
+        remoteVoiceJob?.cancel()
         if (job != null) { _busy.value = true; job?.cancel() }
     }
 
@@ -144,6 +159,30 @@ class CameraVoiceCall internal constructor(
         if (!_active.value) return
         callPeer?.setRemoteAudioMuted(muted)
         _remoteAudioMuted.value = muted
+        val peer = callPeer ?: return
+        val id = callClientId ?: return
+        remoteVoiceJob?.cancel()
+        val next = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                withTimeout(commandTimeoutMs) {
+                    checkCurrent(peer, id)
+                    requireOwner(id)
+                    acknowledge("enable_homesec_voice", buildJsonObject { put("enable", !muted) })
+                }
+            } catch (_: TimeoutCancellationException) {
+                _error.value = "The robot audio mute change was not confirmed."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // exception-policy: worker-boundary
+                e.rethrowIfScopeCancelled()
+                _error.value = "The robot did not confirm the audio mute change."
+            } finally {
+                remoteVoiceJob = null
+            }
+        }
+        remoteVoiceJob = next
+        next.invokeOnCompletion { if (remoteVoiceJob === next) remoteVoiceJob = null }
+        next.start()
     }
 
     fun setSpeakerVolume(volume: Int) {
@@ -161,9 +200,15 @@ class CameraVoiceCall internal constructor(
                 }
             } catch (_: TimeoutCancellationException) {
                 _error.value = "The robot speaker volume change was not confirmed."
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { _error.value = "The robot did not confirm the speaker volume change." }
-            finally { volumeJob = null; _volumeBusy.value = false }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // exception-policy: worker-boundary
+                e.rethrowIfScopeCancelled()
+                _error.value = "The robot did not confirm the speaker volume change."
+            } finally {
+                volumeJob = null
+                _volumeBusy.value = false
+            }
         }
         volumeJob = next
         next.invokeOnCompletion { if (volumeJob === next) { volumeJob = null; _volumeBusy.value = false } }

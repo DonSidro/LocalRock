@@ -21,6 +21,7 @@ class CameraLiveSessionTest {
         var receivedVideo = true
         var rejectAnswer = false
         var answerApplied = false
+        var stateOnAnswer = RtcConnectionState.CONNECTED
         override val supportsVoiceCall = true
         var audioActive = false
         var microphoneRequests = 0
@@ -37,7 +38,7 @@ class CameraLiveSessionTest {
         override suspend fun setRemoteAnswer(sdp: String) {
             if (rejectAnswer) error("private-native-sdp")
             answerApplied = true
-            connectionState.value = RtcConnectionState.CONNECTED
+            connectionState.value = stateOnAnswer
         }
         override suspend fun addRemoteCandidate(candidate: RtcIceCandidate) {
             check(answerApplied) { "Candidate applied before answer" }
@@ -91,8 +92,10 @@ class CameraLiveSessionTest {
                     JsonArray(listOf(JsonPrimitive("ok")))
                 }
                 "stop_camera_preview" -> {
-                    stoppedIds += params.jsonObject["client_id"]!!.jsonPrimitive.content
-                    owner = "none"
+                    if (cleanupUnavailable) error("private-network-error")
+                    val id = params.jsonObject["client_id"]!!.jsonPrimitive.content
+                    stoppedIds += id
+                    if (owner == id) owner = "none"
                     JsonArray(listOf(JsonPrimitive("ok")))
                 }
                 "switch_video_quality" -> {
@@ -150,11 +153,14 @@ class CameraLiveSessionTest {
         live.dispose()
     }
 
-    @Test fun connection_loss_releases_the_active_call_and_preview() = runTest {
+    @Test fun connection_loss_releases_the_active_call_and_preview_after_grace_window() = runTest {
         val rpc = FakeRpc(); val peer = FakePeer(); val live = live(rpc, peer)
         live.start("1234"); runCurrent(); live.voice.start(); runCurrent()
         assertTrue(peer.audioActive)
         peer.connectionState.value = RtcConnectionState.DISCONNECTED; runCurrent()
+        // Still within the grace window: call and preview remain intact in case ICE self-heals.
+        assertTrue(peer.audioActive); assertIs<CameraLiveSession.State.Streaming>(live.state.value)
+        advanceTimeBy(DEFAULT_DISCONNECT_GRACE_MS + 1); runCurrent()
         assertFalse(peer.audioActive); assertFalse(live.voice.active.value)
         assertEquals(1, rpc.calls.count { it == "stop_voice_chat" })
         assertTrue(peer.closed); assertEquals(listOf("test-client-1"), rpc.stoppedIds)
@@ -393,11 +399,14 @@ class CameraLiveSessionTest {
         live.dispose()
     }
 
-    @Test fun cleanupDoesNotStopNewOwner() = runTest(timeout = 10.seconds) {
+    @Test fun fastStopSendsOwnedClientIdWithoutClobberingNewOwner() = runTest(timeout = 10.seconds) {
         val rpc = FakeRpc(); val live = live(rpc)
         live.start("1234"); runCurrent(); rpc.owner = "oem-new-client"
+        val statusChecksBeforeDispose = rpc.calls.count { it == "get_homesec_connect_status" }
         live.dispose(); runCurrent()
-        assertTrue(rpc.stoppedIds.isEmpty())
+        // Acknowledged previews skip the pre-check RTT and pass their own client_id to the robot.
+        assertEquals(statusChecksBeforeDispose, rpc.calls.count { it == "get_homesec_connect_status" })
+        assertEquals(listOf("test-client-1"), rpc.stoppedIds)
         assertEquals("oem-new-client", rpc.owner)
     }
 
@@ -519,10 +528,99 @@ class CameraLiveSessionTest {
     @Test fun connectionLossClosesPeerAndReleases() = runTest(timeout = 10.seconds) {
         val rpc = FakeRpc(); val peer = FakePeer(); val live = live(rpc, peer)
         live.start("1234"); runCurrent(); peer.connectionState.value = RtcConnectionState.DISCONNECTED; runCurrent()
+        assertIs<CameraLiveSession.State.Streaming>(live.state.value)
+        advanceTimeBy(DEFAULT_DISCONNECT_GRACE_MS + 1); runCurrent()
         assertIs<CameraLiveSession.State.Failed>(live.state.value)
         assertTrue(peer.closed)
         assertEquals(listOf("test-client-1"), rpc.stoppedIds)
         live.dispose()
+    }
+
+    @Test fun transientDisconnectRecoversWithinGraceWindowWithoutTearingDownStream() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc(); val peer = FakePeer(); val live = live(rpc, peer)
+        live.start("1234"); runCurrent(); live.voice.start(); runCurrent()
+        peer.connectionState.value = RtcConnectionState.DISCONNECTED; runCurrent()
+        advanceTimeBy(DEFAULT_DISCONNECT_GRACE_MS - 1_500); runCurrent()
+        assertIs<CameraLiveSession.State.Streaming>(live.state.value)
+        assertFalse(peer.closed)
+        assertTrue(rpc.stoppedIds.isEmpty())
+        peer.connectionState.value = RtcConnectionState.CONNECTED; runCurrent()
+        advanceTimeBy(15_000); runCurrent()
+        assertIs<CameraLiveSession.State.Streaming>(live.state.value)
+        assertTrue(peer.audioActive)
+        assertTrue(rpc.stoppedIds.isEmpty())
+        live.stop(); runCurrent()
+        assertEquals(listOf("test-client-1"), rpc.stoppedIds)
+        live.dispose()
+    }
+
+    @Test fun failedOrClosedWebRtcTearsDownImmediatelyWithoutGraceDelay() = runTest(timeout = 10.seconds) {
+        for (terminal in listOf(RtcConnectionState.FAILED, RtcConnectionState.CLOSED)) {
+            val rpc = FakeRpc(); val peer = FakePeer(); val live = live(rpc, peer)
+            live.start("1234"); runCurrent()
+            peer.connectionState.value = terminal; runCurrent()
+            assertIs<CameraLiveSession.State.Failed>(live.state.value)
+            assertTrue(peer.closed)
+            assertEquals(listOf("test-client-1"), rpc.stoppedIds)
+            live.dispose()
+        }
+    }
+
+    @Test fun orphanedOwnedClientIdIsReclaimedOnRetryAndAcrossRecreatedSession() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc()
+        val sharedOwned = OwnedPreviewIds()
+        var id = 0
+        val scope1 = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
+        val live1 = CameraLiveSession(
+            rpc, { FakePeer() }, scope1,
+            clientId = { "owned-client-${++id}" }, connectTimeoutMs = 5_000, cleanupTimeoutMs = 500,
+            ownedClientIds = sharedOwned,
+        )
+        live1.start("1234"); runCurrent()
+        assertEquals("owned-client-1", rpc.owner)
+        assertEquals("owned-client-1", sharedOwned.lastOwnedClientId)
+
+        // Simulate Wi-Fi stall causing cleanup to fail and leaving owned-client-1 active on the robot.
+        rpc.cleanupUnavailable = true
+        live1.stop(); runCurrent()
+        assertNotNull(live1.cleanupWarning.value)
+        assertEquals("owned-client-1", rpc.owner)
+
+        // Same-screen retry reclaims owned-client-1 instead of failing with "Camera in use".
+        rpc.cleanupUnavailable = false
+        live1.start("1234"); runCurrent()
+        assertIs<CameraLiveSession.State.Streaming>(live1.state.value)
+        assertEquals(listOf("owned-client-1"), rpc.stoppedIds)
+        assertEquals("owned-client-2", rpc.owner)
+
+        // Orphan again, then dispose live1 (simulating leaving CameraLiveViewScreen and re-entering).
+        rpc.cleanupUnavailable = true
+        live1.dispose(); runCurrent()
+        assertEquals("owned-client-2", rpc.owner)
+
+        rpc.cleanupUnavailable = false
+        val scope2 = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]))
+        val live2 = CameraLiveSession(
+            rpc, { FakePeer() }, scope2,
+            clientId = { "reopened-client-${++id}" }, connectTimeoutMs = 5_000, cleanupTimeoutMs = 500,
+            ownedClientIds = sharedOwned,
+        )
+        live2.start("1234"); runCurrent()
+        assertIs<CameraLiveSession.State.Streaming>(live2.state.value)
+        assertEquals(listOf("owned-client-1", "owned-client-2"), rpc.stoppedIds)
+        assertEquals("reopened-client-3", rpc.owner)
+        assertTrue(sharedOwned.owns("reopened-client-3"))
+        live2.stop(); runCurrent()
+        assertEquals("none", rpc.owner)
+        assertFalse(sharedOwned.owns("reopened-client-3"))
+        assertNull(sharedOwned.lastOwnedClientId)
+
+        // Foreign viewer is still never stopped or reclaimed.
+        rpc.owner = "foreign-client-1"
+        live2.start("1234"); runCurrent()
+        assertContains(assertIs<CameraLiveSession.State.Failed>(live2.state.value).message, "Camera in use")
+        assertEquals("foreign-client-1", rpc.owner)
+        live2.dispose(); runCurrent()
     }
 
     @Test fun immediateCancellationBeforeDispatchCanBeRetried() = runTest(timeout = 10.seconds) {
@@ -723,6 +821,49 @@ class CameraLiveSessionTest {
         assertFalse("send_sdp_to_robot" in rpc.calls)
         assertEquals(0, peer.microphoneRequests)
         assertIs<CameraLiveSession.State.Idle>(live.state.value)
+        live.dispose()
+    }
+
+    @Test fun connecting_video_recovers_from_transient_disconnect_within_grace_window() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc()
+        val peer = FakePeer().apply { stateOnAnswer = RtcConnectionState.DISCONNECTED }
+        var id = 0
+        val live = CameraLiveSession(
+            rpc, { peer },
+            CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job])),
+            clientId = { "grace-client-${++id}" }, connectTimeoutMs = 15_000, cleanupTimeoutMs = 500,
+        )
+        live.start("1234"); runCurrent()
+        assertEquals(CameraLiveSession.State.Connecting("Connecting video…"), live.state.value)
+        advanceTimeBy(DEFAULT_DISCONNECT_GRACE_MS - 1_500); runCurrent()
+        assertEquals(CameraLiveSession.State.Connecting("Connecting video…"), live.state.value)
+        assertFalse(peer.closed)
+        assertTrue(rpc.stoppedIds.isEmpty())
+
+        peer.connectionState.value = RtcConnectionState.CONNECTED; runCurrent()
+        assertIs<CameraLiveSession.State.Streaming>(live.state.value)
+        live.stop(); runCurrent()
+        assertEquals(listOf("grace-client-1"), rpc.stoppedIds)
+        live.dispose()
+    }
+
+    @Test fun connecting_video_fails_and_releases_when_disconnect_exceeds_grace_window() = runTest(timeout = 10.seconds) {
+        val rpc = FakeRpc()
+        val peer = FakePeer().apply { stateOnAnswer = RtcConnectionState.DISCONNECTED }
+        var id = 0
+        val live = CameraLiveSession(
+            rpc, { peer },
+            CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job])),
+            clientId = { "grace-fail-${++id}" }, connectTimeoutMs = 15_000, cleanupTimeoutMs = 500,
+            disconnectGraceMs = 3_000,
+        )
+        live.start("1234"); runCurrent()
+        assertEquals(CameraLiveSession.State.Connecting("Connecting video…"), live.state.value)
+        advanceTimeBy(3_001); runCurrent()
+        val failed = assertIs<CameraLiveSession.State.Failed>(live.state.value)
+        assertContains(failed.message, "Video connection failed")
+        assertTrue(peer.closed)
+        assertEquals(listOf("grace-fail-1"), rpc.stoppedIds)
         live.dispose()
     }
 }
