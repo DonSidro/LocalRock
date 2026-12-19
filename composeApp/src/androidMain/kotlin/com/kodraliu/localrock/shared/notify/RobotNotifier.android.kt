@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -122,7 +124,7 @@ private object AndroidRobotNotifier : RobotNotifier {
         RobotNotifications.ensureChannels(context)
         // One slot per robot and kind, so a newer alert replaces the one it supersedes.
         val id = "${notification.duid}-${notification.alert}".hashCode()
-        val built = NotificationCompat.Builder(
+        val builder = NotificationCompat.Builder(
             context,
             if (notification.alert) RobotNotifications.CHANNEL_ALERTS else RobotNotifications.CHANNEL_FINISHED,
         )
@@ -133,7 +135,18 @@ private object AndroidRobotNotifier : RobotNotifier {
             .setCategory(if (notification.alert) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(RobotNotifications.openAppIntent(context, notification.duid, id))
             .setAutoCancel(true)
-            .build()
+        notification.imageBytes?.let { raw ->
+            runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size) }.getOrNull()?.let { bmp ->
+                builder
+                    .setLargeIcon(bmp)
+                    .setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(bmp)
+                            .bigLargeIcon(null as Bitmap?)
+                    )
+            }
+        }
+        val built = builder.build()
         RobotNotifications.show(context, id, built)
     }
 
