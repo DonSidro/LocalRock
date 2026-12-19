@@ -149,6 +149,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -189,6 +190,7 @@ import com.kodraliu.localrock.shared.vacuum.washFrequencyLabel
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
 import com.kodraliu.localrock.shared.vacuum.modelSubtitle
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import com.kodraliu.localrock.ui.AppColors
@@ -478,6 +480,7 @@ fun VacuumDetailScreen(
                     supportsSmartPlan = supportsSmartPlan,
                     supportsVacuumThenMop = supportsVacuumThenMop,
                     supportsCleanEfficiency = supportsCleanEfficiency,
+                    supportsDeepRoute = viewModel.supportsDeepRoute,
                     rooms = parsedMap?.rooms ?: emptyList(),
                     roomCleanModes = roomCleanModes,
                     roomModesLoaded = roomModesLoaded,
@@ -1002,8 +1005,6 @@ private fun SessionRoomsBadge(roomNames: List<String>, modifier: Modifier = Modi
 
 // Stylised, not to scale: tall enough that walls read as walls instead of thin borders.
 private const val WALL_HEIGHT_CELLS = 7f
-private const val MIN_ZOOM = 0.4f
-private const val MAX_ZOOM = 8f
 // Degrees of tilt per screen pixel two fingers are dragged vertically; a full-screen drag is about 70°.
 private const val TILT_DEGREES_PER_PX = 0.05f
 
@@ -1116,26 +1117,22 @@ internal fun VacuumMapImage(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .onMouseWheelZoom(identity, is3D) { cursor, factor, view ->
+                    // The pinch zoom below, driven by the wheel about the cursor.
+                    val fit = drawn.forHitTest { currentViewFor(view.width, view.height) }.k / mapViewport.zoom
+                    mapViewport.zoomAbout(cursor, factor, Offset.Zero, view, fit)
+                }
                 .pointerInput(identity, is3D) {
                     // Pinch zooms about the fingers. In 3D the model behaves like a maps app's 3D
                     // view: one finger moves it, a two-finger twist turns it to any heading, and two
                     // fingers dragged up or down together tip the camera. The flat map keeps the
                     // heading chosen with the rotate button, and two fingers pan it.
                     detectMapGestures { centroid, panChange, zoomChange, rotation, fingers ->
-                        val newZoom = (mapViewport.zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
                         val tilting = is3D && isTiltDrag(fingers, panChange, zoomChange, rotation)
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        // The pan is kept in units of the framed view; this works in pixels and converts back.
-                        val fit = drawn.forHitTest { currentViewFor(size.width.toFloat(), size.height.toFloat()) }.k / mapViewport.zoom
-                        val panPx = mapViewport.pan * fit
-                        val moved = (centroid - center) - ((centroid - center) - panPx) * (newZoom / mapViewport.zoom) +
-                            (if (tilting) Offset.Zero else panChange)
-                        // Loose clamp so the plan can't be flung entirely out of reach.
-                        mapViewport.pan = Offset(
-                            moved.x.coerceIn(-size.width.toFloat(), size.width.toFloat()),
-                            moved.y.coerceIn(-size.height.toFloat(), size.height.toFloat()),
-                        ) / fit
-                        mapViewport.zoom = newZoom
+                        val view = size.toSize()
+                        // The pan is kept in units of the framed view; zoomAbout works in pixels and converts back.
+                        val fit = drawn.forHitTest { currentViewFor(view.width, view.height) }.k / mapViewport.zoom
+                        mapViewport.zoomAbout(centroid, zoomChange, if (tilting) Offset.Zero else panChange, view, fit)
                         if (is3D && rotation != 0f) currentOnYawBy(rotation)
                         // Dragging up tips the camera toward the horizon, as in a maps app.
                         if (tilting && panChange.y != 0f) currentOnTiltBy(-panChange.y * TILT_DEGREES_PER_PX)
@@ -1722,6 +1719,7 @@ private fun CleaningModeSheetContent(
     supportsSmartPlan: Boolean,
     supportsVacuumThenMop: Boolean,
     supportsCleanEfficiency: Boolean,
+    supportsDeepRoute: Boolean,
     rooms: List<ParsedMapRoom>,
     roomCleanModes: List<RoomCleanMode>,
     roomModesLoaded: Boolean?,
@@ -1779,7 +1777,7 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, onSaveRoomModes)
+                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, onSaveRoomModes)
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1826,9 +1824,10 @@ private fun CleaningModeSheetContent(
                         ModeOptionSelector("Water flow", options.map { it.second }, options.indexOfFirst { it.first == WaterBoxMode.normalize(currentWaterMode) }, !busy) { onWaterModeSelected(options[it].first) }
                     }
                     val route = @Composable {
+                        val baseOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
                         val options = if (selectedTab == 3 && !supportsCleanEfficiency) {
-                            ROUTE_OPTIONS.filter { it.first == MopRoute.STANDARD || it.first == MopRoute.FAST }
-                        } else ROUTE_OPTIONS
+                            baseOptions.filter { it.first == MopRoute.STANDARD || it.first == MopRoute.FAST }
+                        } else baseOptions
                         ModeOptionSelector("Route", options.map { it.second }, options.indexOfFirst { it.first == currentRoute }, !busy) { onRouteSelected(options[it].first) }
                     }
 
@@ -1869,8 +1868,10 @@ private fun RoomCleanModesEditor(
     rooms: List<ParsedMapRoom>,
     stored: List<RoomCleanMode>,
     busy: Boolean,
+    supportsDeepRoute: Boolean,
     onSave: (List<RoomCleanMode>) -> Unit,
 ) {
+    val routeOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
     val saved = remember(rooms, stored) { roomCleanModesFor(rooms.map { it.id }, stored) }
     var draft by remember(saved) { mutableStateOf(saved) }
     var openSegment by remember { mutableStateOf<Int?>(null) }
@@ -1923,8 +1924,8 @@ private fun RoomCleanModesEditor(
                             update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route))
                         }
                         if (mode.waterBoxMode != WaterBoxMode.OFF) {
-                            ModeOptionSelector("Route", ROUTE_OPTIONS.map { it.second }, ROUTE_OPTIONS.indexOfFirst { it.first == mode.mopMode }, !busy) {
-                                update(mode.copy(mopMode = ROUTE_OPTIONS[it].first))
+                            ModeOptionSelector("Route", routeOptions.map { it.second }, routeOptions.indexOfFirst { it.first == mode.mopMode }, !busy) {
+                                update(mode.copy(mopMode = routeOptions[it].first))
                             }
                         }
                     }
