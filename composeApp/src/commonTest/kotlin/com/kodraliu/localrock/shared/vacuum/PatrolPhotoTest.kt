@@ -44,10 +44,15 @@ class PatrolPhotoTest {
 
     @Test
     fun zeroCoordinatesAndTaskAreLeftOut() {
-        val p = getPatrolPhotoParams(key, security, taskId = 0, x = 0, y = 36050)
-        assertFalse("task_id" in p)
-        assertFalse("x" in p)
-        assertEquals(36050, p["y"]!!.jsonPrimitive.int)
+        val origin = getPatrolPhotoParams(key, security, taskId = 0, x = 0, y = 0)
+        assertFalse("task_id" in origin)
+        assertFalse("x" in origin)
+        assertFalse("y" in origin)
+
+        val xZeroOnly = getPatrolPhotoParams(key, security, taskId = 0, x = 0, y = 36050)
+        assertFalse("task_id" in xZeroOnly)
+        assertEquals(0, xZeroOnly["x"]!!.jsonPrimitive.int)
+        assertEquals(36050, xZeroOnly["y"]!!.jsonPrimitive.int)
     }
 
     @Test

@@ -3,8 +3,13 @@ package com.kodraliu.localrock.shared.vacuum
 import com.kodraliu.localrock.shared.crypto.Aes128
 import com.kodraliu.localrock.shared.onboarding.RsaKeyPair
 import com.kodraliu.localrock.shared.protocol.RoborockProtocolException
+import com.kodraliu.localrock.shared.protocol.V1Response
 import com.kodraliu.localrock.shared.protocol.gunzip
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.io.encoding.Base64
@@ -28,7 +33,46 @@ private const val RSA_BLOCK = 128
 private const val AES_BLOCK = 16
 
 /** The failure of a photo request, with a message that is fit to show next to the photo. */
-class PatrolPhotoException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+open class PatrolPhotoException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** Thrown when the robot reports that a historical obstacle or patrol photo is no longer stored on flash. */
+class PhotoUnavailableException(
+    message: String = PHOTO_UNAVAILABLE_MESSAGE,
+    cause: Throwable? = null,
+) : PatrolPhotoException(message, cause)
+
+internal const val PHOTO_UNAVAILABLE_MESSAGE =
+    "This photo is no longer stored on the robot. Older photos are cleared when new runs start."
+
+/**
+ * Rethrows parent-scope cancellation while allowing an inner `withTimeout`'s
+ * [TimeoutCancellationException] to be handled as a timeout error while this coroutine remains active.
+ */
+internal suspend fun Throwable.rethrowIfScopeCancelled() {
+    currentCoroutineContext().ensureActive()
+    if (this is CancellationException && this !is TimeoutCancellationException) throw this
+}
+
+/**
+ * Validates the RPC acknowledgement for a photo blob command (`get_photo`, `get_patrol_photo`).
+ * Robots reply `["get data failed!!!"]` (with `error = null`) when a historical photo has been
+ * evicted from flash, so we fail immediately instead of awaiting a binary frame that will never arrive.
+ */
+internal fun V1Response.requireBlobAck(method: String): V1Response {
+    requireApplied(method)
+    val raw = result
+    val text = ((raw as? JsonArray)?.singleOrNull() ?: raw)
+        ?.let { it as? JsonPrimitive }
+        ?.takeIf { it.isString }
+        ?.content
+    if (text != null && !text.equals("ok", ignoreCase = true)) {
+        if (text.contains("get data failed", ignoreCase = true)) {
+            throw PhotoUnavailableException()
+        }
+        throw PatrolPhotoException("The robot refused $method ($text)")
+    }
+    return this
+}
 
 /** What to show next to a photo that could not be loaded. */
 internal fun patrolFailureMessage(e: Throwable): String = when (e) {
