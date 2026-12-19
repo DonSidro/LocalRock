@@ -1,8 +1,8 @@
 package com.kodraliu.localrock.shared.webrtc
 
 import android.content.Context
-import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import com.kodraliu.localrock.shared.protocol.appContextOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +61,8 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
 
     val videoTrack = MutableStateFlow<VideoTrack?>(null)
 
+    private val voiceLock = Any()
+    private val voiceGate = VoiceCallTrackGate()
     private var audioTransceiver: RtpTransceiver? = null
     private var micSource: AudioSource? = null
     private var micTrack: AudioTrack? = null
@@ -103,7 +105,7 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
                 "Required video offer codecs unavailable"
             }
             transceiver.setCodecPreferences(codecs)
-            if (kind == audio) audioTransceiver = transceiver
+            if (kind == audio) synchronized(voiceLock) { audioTransceiver = transceiver }
         }
         val offer = suspendCancellableCoroutine<SessionDescription> { cont ->
             pc.createOffer(object : SdpObserverAdapter() {
@@ -166,75 +168,129 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
 
     override val supportsVoiceCall: Boolean = true
 
-    override suspend fun requestMicrophonePermission(): Boolean = MicrophoneAccess.request()
+    override suspend fun requestMicrophonePermission(): Boolean {
+        if (synchronized(voiceLock) { voiceGate.closed }) return false
+        return MicrophoneAccess.request()
+    }
 
     override suspend fun startVoiceCall() {
-        val sender = requireNotNull(audioTransceiver) { "No audio line" }.sender
-        if (micTrack == null) {
-            val source = peerConnectionFactory.createAudioSource(MediaConstraints())
+        check(MicrophoneAccess.granted()) { "Microphone permission required" }
+        synchronized(voiceLock) {
+            if (!voiceGate.onCallStarted()) return
+            val transceiver = audioTransceiver
+                ?: pc.transceivers.firstOrNull { it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO }
+                ?: run {
+                    voiceGate.onCallStopped()
+                    error("No audio line")
+                }
+            audioTransceiver = transceiver
+            routeCommunicationAudio(true)
+            val source = peerConnectionFactory.createAudioSource(voiceAudioConstraints())
+            val track = peerConnectionFactory.createAudioTrack("mic", source)
+            track.setEnabled(false)
+            val attached = runCatching { transceiver.sender.setTrack(track, false) }.getOrDefault(false)
+            if (!attached) {
+                runCatching { track.dispose() }
+                runCatching { source.dispose() }
+                voiceGate.onCallStopped()
+                routeCommunicationAudio(false)
+                error("Could not attach microphone track")
+            }
             micSource = source
-            micTrack = peerConnectionFactory.createAudioTrack("mic", source)
-            sender.setTrack(micTrack, false)
+            micTrack = track
+            track.setEnabled(voiceGate.shouldEnableMic)
+            remoteAudio?.setEnabled(voiceGate.shouldEnableRemote)
         }
-        micTrack?.setEnabled(true)
-        remoteAudio?.setEnabled(true)
-        routeToSpeaker(true)
     }
 
-    override fun setMicrophoneMuted(muted: Boolean) { micTrack?.setEnabled(!muted) }
+    override fun setMicrophoneMuted(muted: Boolean) {
+        synchronized(voiceLock) {
+            val enable = voiceGate.setMicMuted(muted)
+            micTrack?.setEnabled(enable)
+        }
+    }
 
-    override fun setRemoteAudioMuted(muted: Boolean) { remoteAudio?.setEnabled(!muted) }
+    override fun setRemoteAudioMuted(muted: Boolean) {
+        synchronized(voiceLock) {
+            val enable = voiceGate.setRemoteAudioMuted(muted)
+            remoteAudio?.setEnabled(enable)
+        }
+    }
 
     override fun stopVoiceCall() {
-        micTrack?.setEnabled(false)
-        remoteAudio?.setEnabled(false)
-        routeToSpeaker(false)
+        synchronized(voiceLock) {
+            voiceGate.onCallStopped()
+            releaseMicrophoneLocked()
+            runCatching { remoteAudio?.setEnabled(false) }
+            routeCommunicationAudio(false)
+        }
     }
 
-    // A call plays through the loudspeaker, not the earpiece; the phone's audio is put back afterwards.
-    private fun routeToSpeaker(on: Boolean) {
+    private fun releaseMicrophoneLocked() {
+        runCatching { micTrack?.setEnabled(false) }
+        runCatching { audioTransceiver?.sender?.setTrack(null, false) }
+        runCatching { micTrack?.dispose() }
+        runCatching { micSource?.dispose() }
+        micTrack = null
+        micSource = null
+    }
+
+    // Prefer connected Bluetooth/wired/USB headsets; fall back to loudspeaker rather than the earpiece.
+    // Restore communication device first while still in MODE_IN_COMMUNICATION, then restore audio mode.
+    @Suppress("DEPRECATION")
+    private fun routeCommunicationAudio(on: Boolean) {
         val audio = appContextOrNull()?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         if (on) {
             if (savedMode == null) {
                 savedMode = audio.mode
                 savedSpeaker = audio.isSpeakerphoneOn
             }
-            audio.mode = AudioManager.MODE_IN_COMMUNICATION
-            useSpeaker(audio, true)
+            runCatching {
+                audio.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val available = audio.availableCommunicationDevices
+                    val targetType = preferredCommunicationDeviceType(available.map { it.type })
+                    val target = available.firstOrNull { it.type == targetType }
+                    if (target != null && audio.setCommunicationDevice(target)) return
+                }
+                val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+                if (!hasConnectedHeadsetOutput(outputs)) {
+                    audio.isSpeakerphoneOn = true
+                }
+            }
         } else {
-            savedMode?.let { audio.mode = it }
-            savedSpeaker?.let { useSpeaker(audio, it) }
+            val previousMode = savedMode ?: return
+            val previousSpeaker = savedSpeaker
             savedMode = null
             savedSpeaker = null
-        }
-    }
-
-    // setCommunicationDevice replaces the speakerphone switch on Android 12+; older versions and failures use the old call.
-    @Suppress("DEPRECATION")
-    private fun useSpeaker(audio: AudioManager, on: Boolean) {
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            val done = runCatching {
-                if (on) {
-                    val speaker = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                    speaker != null && audio.setCommunicationDevice(speaker)
+            runCatching {
+                val cleared = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        audio.clearCommunicationDevice()
+                        true
+                    }.getOrDefault(false)
                 } else {
-                    audio.clearCommunicationDevice()
-                    true
+                    false
                 }
-            }.getOrDefault(false)
-            if (done) return
+                if (!cleared && previousSpeaker != null) {
+                    audio.isSpeakerphoneOn = previousSpeaker
+                }
+                audio.mode = previousMode
+            }
         }
-        audio.isSpeakerphoneOn = on
     }
 
     override fun close() {
-        stopVoiceCall()
+        synchronized(voiceLock) {
+            voiceGate.onPeerClosed()
+            releaseMicrophoneLocked()
+            runCatching { remoteAudio?.setEnabled(false) }
+            routeCommunicationAudio(false)
+        }
         videoTrack.value = null
         _connectionState.value = RtcConnectionState.CLOSED
         runCatching { pc.close() }
         runCatching { pc.dispose() }
-        runCatching { micTrack?.dispose() }
-        runCatching { micSource?.dispose() }
     }
 
     private inner class Observer : PeerConnection.Observer {
@@ -245,16 +301,24 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
         }
 
         override fun onTrack(transceiver: RtpTransceiver) {
-            (transceiver.receiver.track() as? VideoTrack)?.let { videoTrack.value = it }
-            // Robot audio stays silent until a call starts.
-            (transceiver.receiver.track() as? AudioTrack)?.let {
-                remoteAudio = it
-                it.setEnabled(false)
+            when (val track = transceiver.receiver.track()) {
+                is VideoTrack -> videoTrack.value = track
+                is AudioTrack -> onRemoteAudioTrack(track)
             }
         }
 
         override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
-            (receiver.track() as? VideoTrack)?.let { videoTrack.value = it }
+            when (val track = receiver.track()) {
+                is VideoTrack -> videoTrack.value = track
+                is AudioTrack -> onRemoteAudioTrack(track)
+            }
+        }
+
+        private fun onRemoteAudioTrack(track: AudioTrack) {
+            synchronized(voiceLock) {
+                remoteAudio = track
+                track.setEnabled(voiceGate.shouldEnableRemote)
+            }
         }
 
         override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
