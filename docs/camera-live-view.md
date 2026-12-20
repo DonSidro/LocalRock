@@ -19,6 +19,7 @@ model list. Both entries also require a build with WebRTC enabled.
 | [Qrevo Master](https://support.roborock.com/hc/en-us/articles/33953902919705-What-s-the-key-features-of-Roborock-Qrevo-Master) | `roborock.vacuum.a117` | Video testing opt-in |
 | [Qrevo Slim](https://support.roborock.com/hc/en-us/articles/37614754458009-What-are-the-key-features-of-Qrevo-Slim) | `roborock.vacuum.a21` | Video testing opt-in |
 | [Qrevo Curv](https://ca.roborock.com/products/roborock-qrevo-curv) | `roborock.vacuum.a135` | Video testing opt-in |
+| [Qrevo CurvX](https://global.roborock.com/pages/roborock-qrevo-curv-series) | `roborock.vacuum.a185` | Video testing opt-in |
 | [Qrevo Edge](https://us.roborock.com/pages/roborock-qrevo-edge-series) | `roborock.vacuum.a156` | Video testing opt-in |
 | [Saros 10](https://ca.roborock.com/pages/roborock-saros-10) | `roborock.vacuum.a147` | Video testing opt-in |
 | [Saros 10R](https://support.roborock.com/hc/en-us/articles/43407368729497-Does-Saros-10R-support-obstacle-avoidance-and-video-call-features) | `roborock.vacuum.a144` | Video testing opt-in |

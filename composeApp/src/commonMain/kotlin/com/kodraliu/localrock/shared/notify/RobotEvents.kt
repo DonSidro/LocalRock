@@ -99,6 +99,32 @@ fun RobotEvent.toNotification(duid: String, deviceName: String): RobotNotificati
     is RobotEvent.CleanFinished -> RobotNotification(duid, deviceName, finishedText(areaMm2, seconds), alert = false)
 }
 
+/**
+ * What is wrong with a robot right now, for a display that stays up until it is fixed. Unlike
+ * [RobotEventDetector] this is level-triggered: what was already wrong when watching started
+ * counts too.
+ */
+data class RobotProblem(val errorCode: Int, val dockCode: Int) {
+    /**
+     * True when the robot itself has stopped (stuck, brush jammed); false when only the dock needs
+     * upkeep (refill, empty, replace), which can wait until someone gets to it.
+     */
+    val urgent: Boolean get() = errorCode != 0
+
+    val text: String
+        get() = listOfNotNull(
+            errorCode.takeIf { it != 0 }?.let(VacuumErrorCodes::describe),
+            dockCode.takeIf { it != 0 }?.let(DockErrorCodes::describe),
+        ).joinToString(" · ")
+}
+
+/** Null when nothing is wrong, or nothing is known yet. */
+fun VacuumStatus.currentProblem(): RobotProblem? {
+    val error = errorCode ?: 0
+    val dock = dockErrorStatus ?: 0
+    return if (error == 0 && dock == 0) null else RobotProblem(error, dock)
+}
+
 private fun finishedText(areaMm2: Long?, seconds: Long?): String {
     val parts = listOfNotNull(formatArea(areaMm2), formatMinutes(seconds))
     return if (parts.isEmpty()) "Cleaning finished" else "Cleaning finished: " + parts.joinToString(" in ")
