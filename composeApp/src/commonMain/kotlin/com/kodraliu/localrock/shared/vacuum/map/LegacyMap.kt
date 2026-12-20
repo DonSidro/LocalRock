@@ -17,6 +17,7 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
     var charger: ParsedMapPoint? = null
     var robot: ParsedMapPoint? = null
     var path: List<ParsedMapPoint> = emptyList()
+    var reportedCleanSegments: Set<Int>? = null
     var noGoZones: List<MapZone> = emptyList()
     var noMopZones: List<MapZone> = emptyList()
     var virtualWalls: List<VirtualWall> = emptyList()
@@ -48,6 +49,7 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
         }
         when (type) {
             BLOCK_DIGEST -> break
+            BLOCK_CLEAN_SEGMENTS -> reportedCleanSegments = parseRunSegments(bytes, off, blockHeaderLen, blockDataLen)
             BLOCK_FURNITURE -> furnitureBlocks += parseFurnitureBlock(bytes, off, blockHeaderLen, blockDataLen)
             BLOCK_IMAGE -> {
                 if (blockHeaderLen >= 28) {
@@ -223,6 +225,8 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
         chargerMm = charger,
         robotMm = robot,
         pathMm = path,
+        reportedCleanSegments = reportedCleanSegments,
+        legacyRevision = LegacyMapRevision(u32(bytes, 12).toLong() and 0xffffffffL, u32(bytes, 16).toLong() and 0xffffffffL),
         noGoZones = noGoZones,
         noMopZones = noMopZones,
         virtualWalls = virtualWalls,
@@ -393,6 +397,7 @@ private const val BLOCK_MOP_PATH = 18      // one flag byte per path point
 private const val BLOCK_ROBOT_POSITION = 8
 private const val BLOCK_FORBIDDEN_ZONES = 9        // persistent no-go zones
 private const val BLOCK_VIRTUAL_WALLS = 10
+private const val BLOCK_CLEAN_SEGMENTS = 11
 private const val BLOCK_FORBIDDEN_MOP_ZONES = 12   // persistent no-mop zones
 private const val BLOCK_SEGMENT_MATERIALS = 24
 private const val BLOCK_FURNITURE = 25
