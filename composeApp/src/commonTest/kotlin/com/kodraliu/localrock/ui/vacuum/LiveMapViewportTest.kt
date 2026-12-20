@@ -1,6 +1,7 @@
 package com.kodraliu.localrock.ui.vacuum
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapPoint
 import kotlin.math.abs
@@ -84,5 +85,37 @@ class LiveMapViewportTest {
         for ((w, h, fit) in listOf(Triple(400f, 600f, 2f), Triple(900f, 600f, 3.2f))) {
             assertNear(Offset(w / 2f, h / 2f), view(w, h, fit, zoom = 1f, pan = Offset.Zero).toScreen(120f, 90f))
         }
+    }
+
+    // The map point under a screen position, in framed-view pixels from the centre at zoom 1.
+    private fun mapPointUnder(p: Offset, state: LiveMapViewport, view: Size, fit: Float): Offset =
+        (p - Offset(view.width / 2f, view.height / 2f) - state.pan * fit) / state.zoom
+
+    @Test fun zoomingAboutAPointKeepsTheMapUnderIt() {
+        val view = Size(800f, 600f)
+        val fit = 2.5f
+        val state = LiveMapViewport().apply { zoom = 1.5f; pan = Offset(10f, -4f) }
+        val cursor = Offset(620f, 180f)
+        val before = mapPointUnder(cursor, state, view, fit)
+        state.zoomAbout(cursor, 1.2f, Offset.Zero, view, fit)
+        assertEquals(1.8f, state.zoom, 0.0001f)
+        assertNear(before, mapPointUnder(cursor, state, view, fit))
+    }
+
+    @Test fun aPanChangeMovesTheMapByThatManyPixels() {
+        val view = Size(800f, 600f)
+        val state = LiveMapViewport()
+        state.zoomAbout(Offset(400f, 300f), 1f, Offset(30f, -20f), view, fit = 2f)
+        assertEquals(1f, state.zoom)
+        assertNear(Offset(15f, -10f), state.pan)
+    }
+
+    @Test fun zoomStaysWithinItsLimits() {
+        val view = Size(800f, 600f)
+        val state = LiveMapViewport()
+        repeat(40) { state.zoomAbout(Offset(400f, 300f), 1.2f, Offset.Zero, view, fit = 1f) }
+        assertEquals(LiveMapViewport.MAX_ZOOM, state.zoom)
+        repeat(80) { state.zoomAbout(Offset(400f, 300f), 1 / 1.2f, Offset.Zero, view, fit = 1f) }
+        assertEquals(LiveMapViewport.MIN_ZOOM, state.zoom)
     }
 }

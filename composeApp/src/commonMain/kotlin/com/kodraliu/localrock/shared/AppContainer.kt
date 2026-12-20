@@ -5,6 +5,7 @@ import com.kodraliu.localrock.shared.auth.AuthRepository
 import com.kodraliu.localrock.shared.auth.LoginApi
 import com.kodraliu.localrock.shared.device.DeviceApi
 import com.kodraliu.localrock.shared.device.DeviceRepository
+import com.kodraliu.localrock.shared.device.ScheduleApi
 import com.kodraliu.localrock.shared.http.HttpClientConfig
 import com.kodraliu.localrock.shared.http.buildAdminHttpClient
 import com.kodraliu.localrock.shared.http.buildVacLocalHttpClient
@@ -23,6 +24,7 @@ import com.kodraliu.localrock.shared.messages.MessageSeverity
 import com.kodraliu.localrock.shared.notify.RobotEvent
 import com.kodraliu.localrock.shared.notify.RobotMonitor
 import com.kodraliu.localrock.shared.notify.RobotNotifier
+import com.kodraliu.localrock.shared.notify.RobotProblem
 import com.kodraliu.localrock.shared.notify.RobotProgress
 import com.kodraliu.localrock.shared.notify.platformRobotNotifier
 import com.kodraliu.localrock.shared.notify.toNotification
@@ -31,6 +33,7 @@ import com.kodraliu.localrock.shared.vacuum.VacuumRepository
 import com.kodraliu.localrock.shared.vacuum.VacuumSession
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -78,6 +82,7 @@ class AppContainer(
 
     private val loginApi = LoginApi(httpClient)
     private val deviceApi = DeviceApi(httpClient)
+    private val scheduleApi = ScheduleApi(httpClient)
     val onboardingAdminApi: OnboardingAdminApi = OnboardingAdminApi(adminHttpClient)
 
     val authRepository: AuthRepository = AuthRepository(appSettings, loginApi)
@@ -114,6 +119,7 @@ class AppContainer(
         ensureConnected = ::ensureMqttConnected,
         onEvent = ::onRobotEvent,
         onProgress = ::onRobotProgress,
+        onProblem = ::onRobotProblem,
         wantsRoom = ::progressWanted,
         rriotKey = { authRepository.userData.value?.rriot?.k ?: error("not logged in") },
         homeRoomName = { roomId -> deviceRepository.home.value?.rooms?.find { it.id == roomId }?.name },
@@ -147,16 +153,64 @@ class AppContainer(
     }
 
     init {
+        // Watched whether or not notifications are on: the app shows what is wrong with a robot
+        // either way. Notifications only decide whether an alert is posted as well.
         scope.launch {
             combine(
                 authRepository.userData,
                 appSettings.demoMode,
-                appSettings.notifyEnabled,
                 deviceRepository.devices,
-            ) { user, demo, enabled, devices ->
-                if (user != null && !demo && enabled) devices.filter { it.localKey != null } else emptyList()
+            ) { user, demo, devices ->
+                if (user != null && !demo) devices.filter { it.localKey != null } else emptyList()
             }.collect { robotMonitor.watch(it) }
         }
+    }
+
+    private val _robotProblems = MutableStateFlow<Map<String, RobotProblem>>(emptyMap())
+
+    /**
+     * What is wrong with each robot right now, by duid. A robot with nothing
+     * wrong is not in the map. Stays until the robot reports the problem fixed.
+     */
+    val robotProblems: StateFlow<Map<String, RobotProblem>> = _robotProblems
+
+    private val problemMutex = Mutex()
+    private val problemSettling = mutableMapOf<String, Job>()
+
+    private suspend fun onRobotProblem(device: Device, problem: RobotProblem?) {
+        problemMutex.withLock {
+            problemSettling.remove(device.duid)?.cancel()
+            when {
+                problem == null -> {
+                    _robotProblems.update { it - device.duid }
+                    messages.dismissBanner(MessageCenter.robotProblemBanner(device.duid))
+                }
+                // One already on screen is brought up to date at once.
+                device.duid in _robotProblems.value -> showRobotProblem(device, problem)
+                // A new one waits a moment: some robots raise an error for a second or two as a
+                // job starts and clear it again, and that is not worth a banner.
+                else -> problemSettling[device.duid] = scope.launch {
+                    delay(PROBLEM_SETTLE_MS)
+                    problemMutex.withLock {
+                        problemSettling.remove(device.duid)
+                        showRobotProblem(device, problem)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showRobotProblem(device: Device, problem: RobotProblem) {
+        if (_robotProblems.value[device.duid] == problem) return
+        _robotProblems.update { it + (device.duid to problem) }
+        // Shown again only when the problem changes, so dismissing it holds until then.
+        messages.showBanner(
+            key = MessageCenter.robotProblemBanner(device.duid),
+            text = "${device.name}: ${problem.text}",
+            // Red for a robot that has stopped, amber for a dock that needs upkeep.
+            severity = if (problem.urgent) MessageSeverity.ERROR else MessageSeverity.WARNING,
+            openDuid = device.duid,
+        )
     }
 
     /**
@@ -186,6 +240,7 @@ class AppContainer(
     }
 
     private fun onRobotEvent(device: Device, event: RobotEvent) {
+        if (!appSettings.notifyEnabled.value) return
         val wanted = when (event) {
             is RobotEvent.Error -> appSettings.notifyErrors.value
             is RobotEvent.CleanFinished -> appSettings.notifyFinished.value
@@ -194,6 +249,8 @@ class AppContainer(
         if (!wanted) return
         val notification = event.toNotification(device.duid, device.name)
         if (inForeground) {
+            // A problem is on screen already, in a banner that stays until it is fixed.
+            if (notification.alert) return
             messages.post(
                 "${notification.title}: ${notification.body}",
                 if (notification.alert) MessageSeverity.WARNING else MessageSeverity.SUCCESS,
@@ -431,6 +488,7 @@ class AppContainer(
             topicsProvider = topicsProvider,
             nowEpochSeconds = { currentEpochSeconds().toInt() },
             demo = isDemo,
+            scheduleMirror = scheduleApi,
         ).apply {
             setHomeRooms(deviceRepository.home.value?.rooms ?: emptyList())
         }
@@ -454,6 +512,7 @@ class AppContainer(
         /** How long opening the vacuum screen waits for the link before carrying on without it. */
         const val MQTT_CONNECT_WAIT_MS = 10_000L
         const val OFFLINE_BANNER_DELAY_MS = 5_000L
+        const val PROBLEM_SETTLE_MS = 10_000L
         const val PROBE_ATTEMPTS = 2
         const val PROBE_TIMEOUT_MS = 4_000L
         const val PROBE_LINK_WAIT_MS = 5_000L

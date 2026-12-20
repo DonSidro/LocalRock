@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 
 /** Only changes of coordinate space or selected map invalidate a user's viewport. */
@@ -32,5 +33,28 @@ internal class LiveMapViewport {
     fun reset() {
         zoom = 1f
         pan = Offset.Zero
+    }
+
+    /**
+     * Zooms by [zoomChange] about [anchor] (the fingers or the mouse cursor), so the map point under it
+     * stays put, then moves the map by [panChange] pixels. [view] is the canvas size and [fit] the framed
+     * view's pixels per pan unit at zoom 1, since the pan is kept in those units.
+     */
+    fun zoomAbout(anchor: Offset, zoomChange: Float, panChange: Offset, view: Size, fit: Float) {
+        val newZoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val center = Offset(view.width / 2f, view.height / 2f)
+        val panPx = pan * fit
+        val moved = (anchor - center) - ((anchor - center) - panPx) * (newZoom / zoom) + panChange
+        // Loose clamp so the plan can't be flung entirely out of reach.
+        pan = Offset(
+            moved.x.coerceIn(-view.width, view.width),
+            moved.y.coerceIn(-view.height, view.height),
+        ) / fit
+        zoom = newZoom
+    }
+
+    companion object {
+        const val MIN_ZOOM = 0.4f
+        const val MAX_ZOOM = 8f
     }
 }

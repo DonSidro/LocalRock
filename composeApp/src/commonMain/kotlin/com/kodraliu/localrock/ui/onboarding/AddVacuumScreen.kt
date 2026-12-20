@@ -56,12 +56,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.shared.AppContainer
-import com.kodraliu.localrock.shared.onboarding.DEFAULT_IANA_TZ
 import com.kodraliu.localrock.shared.onboarding.OnboardingDevice
 import com.kodraliu.localrock.shared.onboarding.OnboardingInput
 import com.kodraliu.localrock.shared.onboarding.OnboardingSession
 import com.kodraliu.localrock.shared.onboarding.VacuumOnboarder
 import com.kodraliu.localrock.shared.onboarding.countryDomainFromIana
+import com.kodraliu.localrock.shared.onboarding.deviceIanaTimezone
 import com.kodraliu.localrock.shared.onboarding.formatOnboardingServerStatus
 import com.kodraliu.localrock.shared.onboarding.onboardingTimedOutText
 import com.kodraliu.localrock.shared.onboarding.posixTzFromIana
@@ -292,7 +292,7 @@ fun AddVacuumScreen(onBack: () -> Unit, initialDuid: String? = null) {
     var newVacuumName by remember { mutableStateOf("") }
     var ssid by remember { mutableStateOf(container.appSettings.wifiSsid.value.orEmpty()) }
     var password by remember { mutableStateOf(container.appSettings.wifiPassword.value.orEmpty()) }
-    var timezone by remember { mutableStateOf(DEFAULT_IANA_TZ) }
+    var timezone by remember { mutableStateOf(deviceIanaTimezone()) }
 
     val canStartPairing = !running && !loadingDevices &&
         selectedDuid != null && ssid.isNotBlank() && password.isNotBlank() && timezone.isNotBlank()
@@ -494,7 +494,12 @@ private fun NetworkDetailsCard(
 @Composable
 private fun TimezonePicker(selected: String, onSelect: (String) -> Unit, enabled: Boolean) {
     var expanded by remember { mutableStateOf(false) }
-    val options = remember { supportedIanaTimezones() }
+    // Keep the device's detected zone selectable even when it is outside the curated list, so the
+    // pre-selected value always appears in the dropdown.
+    val options = remember(selected) {
+        val supported = supportedIanaTimezones()
+        if (selected in supported) supported else supported + selected
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ExposedDropdownMenuBox(
