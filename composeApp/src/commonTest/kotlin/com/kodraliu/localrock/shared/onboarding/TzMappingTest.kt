@@ -3,6 +3,7 @@ package com.kodraliu.localrock.shared.onboarding
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class TzMappingTest {
@@ -29,6 +30,33 @@ class TzMappingTest {
     fun unknown_falls_back_to_default() {
         assertEquals(DEFAULT_POSIX_TZ, posixTzFromIana("Mars/Phobos"))
         assertEquals(DEFAULT_COUNTRY_DOMAIN, countryDomainFromIana("Mars/Phobos"))
+    }
+
+    @Test
+    fun central_europe_zones_map_to_cet() {
+        // These zones were missing before, so European users fell back to the US default and
+        // their robot ran schedules six hours late (#178).
+        val cet = "CET-1CEST,M3.5.0,M10.5.0/3"
+        for (zone in listOf(
+            "Europe/Warsaw", "Europe/Vienna", "Europe/Zurich", "Europe/Madrid", "Europe/Rome",
+            "Europe/Prague", "Europe/Brussels", "Europe/Stockholm", "Europe/Dublin", "Europe/Lisbon",
+        )) {
+            assertTrue(zone in supportedIanaTimezones(), "$zone should be supported")
+            val posix = posixTzFromIana(zone)
+            assertTrue(
+                posix == cet || posix.startsWith("GMT0") || posix.startsWith("WET0"),
+                "$zone should map to a European POSIX string, got $posix",
+            )
+            assertNotEquals(DEFAULT_COUNTRY_DOMAIN, countryDomainFromIana(zone))
+        }
+    }
+
+    @Test
+    fun device_timezone_is_always_usable() {
+        // Whatever the host reports, onboarding must receive an IANA-shaped id or the default.
+        val zone = deviceIanaTimezone()
+        assertTrue(zone.isNotBlank())
+        assertTrue(zone == DEFAULT_IANA_TZ || "/" in zone, "deviceIanaTimezone returned unusable id: $zone")
     }
 
     @Test

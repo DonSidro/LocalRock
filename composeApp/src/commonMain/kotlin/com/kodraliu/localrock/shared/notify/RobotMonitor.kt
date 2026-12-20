@@ -27,14 +27,16 @@ import kotlinx.serialization.json.JsonElement
  * light session per robot: the robot's pushes give state and error changes at once, and a status
  * poll covers what is never pushed (the dock, how far a job is, and whether it is over).
  *
- * It reports two things: [onEvent] for moments worth an alert, and [onProgress] with the state of
- * a running clean job each time it is looked at, or null once there is no job.
+ * It reports three things: [onEvent] for moments worth an alert, [onProgress] with the state of
+ * a running clean job each time it is looked at, or null once there is no job, and [onProblem]
+ * with what is wrong with the robot each time that changes, or null once nothing is.
  */
 class RobotMonitor(
     private val sessionFor: (Device) -> VacuumSession,
     private val ensureConnected: suspend () -> Unit,
     private val onEvent: (Device, RobotEvent) -> Unit,
     private val onProgress: (Device, RobotProgress?) -> Unit,
+    private val onProblem: suspend (Device, RobotProblem?) -> Unit,
     /** Whether anyone is looking at the progress; finding the room costs a map download each time. */
     private val wantsRoom: () -> Boolean,
     private val rriotKey: () -> String,
@@ -65,12 +67,19 @@ class RobotMonitor(
         val lock = Mutex()
         var status = VacuumStatus()
         var room: String? = null
+        var problem: RobotProblem? = null
 
         suspend fun advance(change: (VacuumStatus) -> VacuumStatus) {
             val (events, progress) = lock.withLock {
                 status = change(status)
                 val events = detector.update(status)
                 if (!detector.runInProgress) room = null
+                // Reported under the lock, so two changes cannot arrive out of order.
+                val now = status.currentProblem()
+                if (now != problem) {
+                    problem = now
+                    onProblem(device, now)
+                }
                 events to if (detector.runInProgress) progressOf(device.duid, device.name, status, room) else null
             }
             onProgress(device, progress)
@@ -114,7 +123,10 @@ class RobotMonitor(
                 }
             }
         } finally {
-            withContext(NonCancellable) { session.close() }
+            withContext(NonCancellable) {
+                session.close()
+                if (problem != null) onProblem(device, null)
+            }
             onProgress(device, null)
         }
     }

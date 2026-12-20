@@ -68,6 +68,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -117,7 +118,10 @@ import com.kodraliu.localrock.shared.vacuum.CleanTimelineStep
 import com.kodraliu.localrock.shared.vacuum.carpetModeChoices
 import com.kodraliu.localrock.shared.vacuum.carpetModeOptions
 import com.kodraliu.localrock.shared.vacuum.CleanSummary
+import com.kodraliu.localrock.shared.vacuum.ObstaclePhotoData
 import com.kodraliu.localrock.shared.vacuum.PatrolThumbnail
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
 import com.kodraliu.localrock.shared.vacuum.ConsumableStatus
 import com.kodraliu.localrock.shared.vacuum.totalAreaLabel
 import com.kodraliu.localrock.shared.vacuum.finishReasonLabel
@@ -352,6 +356,7 @@ fun VacuumSettingsScreen(
                 summary = cleanSummary,
                 loadMap = { repository.fetchCleanRecordMap(it) },
                 loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
+                loadObstaclePhoto = { repository.fetchObstaclePhoto(it) },
                 mapRotation = mapRotation,
                 loadTimeline = repository::fetchCleanTimeline,
                 roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
@@ -418,6 +423,7 @@ fun VacuumHistoryScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
         summary = cleanSummary,
         loadMap = { repository.fetchCleanRecordMap(it) },
         loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
+        loadObstaclePhoto = { repository.fetchObstaclePhoto(it) },
         mapRotation = mapRotation,
         loadTimeline = repository::fetchCleanTimeline,
         roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
@@ -1004,6 +1010,7 @@ private fun HistoryScreen(
     summary: CleanSummary?,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
     loadThumbnails: suspend (taskId: Long, x: Int, y: Int) -> List<PatrolThumbnail>,
+    loadObstaclePhoto: suspend (String) -> ObstaclePhotoData,
     mapRotation: Int,
     loadTimeline: suspend (CleanRecord) -> List<CleanTimelineStep>?,
     roomName: (Int) -> String?,
@@ -1042,7 +1049,7 @@ private fun HistoryScreen(
                 if (open.isCruise) {
                     CruiseRecordDetail(open, loadMap, loadThumbnails, mapRotation, Modifier.padding(padding))
                 } else {
-                    CleanRecordDetail(open, loadMap, loadTimeline, roomName, mapRotation, Modifier.padding(padding))
+                    CleanRecordDetail(open, loadMap, loadObstaclePhoto, loadTimeline, roomName, mapRotation, Modifier.padding(padding))
                 }
             } else if (records.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -1205,10 +1212,12 @@ private fun CruiseRecordRow(record: CleanRecord, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CleanRecordDetail(
     record: CleanRecord,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
+    loadObstaclePhoto: suspend (String) -> ObstaclePhotoData,
     loadTimeline: suspend (CleanRecord) -> List<CleanTimelineStep>?,
     roomName: (Int) -> String?,
     mapRotation: Int,
@@ -1218,8 +1227,12 @@ private fun CleanRecordDetail(
     val tags = cleanRecordTags(record)
     var map by remember(record.beginEpoch) { mutableStateOf<ParsedMap?>(null) }
     var failed by remember(record.beginEpoch) { mutableStateOf(false) }
+    var openObstacle by remember(record.beginEpoch) { mutableStateOf<MapObstacle?>(null) }
     LaunchedEffect(record.beginEpoch) {
         runCatching { loadMap(record.beginEpoch) }.onSuccess { map = it }.onFailure { failed = true }
+    }
+    val visibleObstacles = remember(map) {
+        map?.let { m -> m.obstacles.filter { !m.isErasedMm(it.x, it.y) } }.orEmpty()
     }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(
@@ -1231,10 +1244,23 @@ private fun CleanRecordDetail(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                map != null -> SavedMapImage(map!!, Modifier.fillMaxSize().padding(8.dp), mapRotation)
+                map != null -> SavedMapImage(
+                    map = map!!,
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    rotationDegrees = mapRotation,
+                    showObstacles = true,
+                    onObstacleTap = { openObstacle = it },
+                )
                 failed -> Text("Couldn't load this run's map", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             }
+        }
+        if (visibleObstacles.isNotEmpty()) {
+            Text(
+                "${visibleObstacles.size} obstacle${if (visibleObstacles.size == 1) "" else "s"} marked — tap a badge on the map to inspect",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1271,6 +1297,11 @@ private fun CleanRecordDetail(
             }
         }
         CleanTimelineCard(record, loadTimeline, roomName)
+    }
+    openObstacle?.let { obstacle ->
+        ModalBottomSheet(onDismissRequest = { openObstacle = null }) {
+            ObstacleSheetContent(obstacle, loadPhoto = loadObstaclePhoto)
+        }
     }
 }
 
