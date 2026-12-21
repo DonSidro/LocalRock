@@ -11,6 +11,7 @@ import platform.UIKit.UIUserInterfaceSizeClassRegular
 @Composable
 internal actual fun platformWindowLayout(widthDp: Float, heightDp: Float): WindowLayout? {
     val traits = LocalUIViewController.current.traitCollection
+    val bar by ReservedAreas.bar.collectAsState()
     val hinge by ReservedAreas.hinge.collectAsState()
     return iosWindowLayout(
         regularWidth = traits.horizontalSizeClass == UIUserInterfaceSizeClassRegular,
@@ -18,5 +19,5 @@ internal actual fun platformWindowLayout(widthDp: Float, heightDp: Float): Windo
         widthDp = widthDp,
         heightDp = heightDp,
         fold = hinge,
-    )
+    ).copy(verticalBar = bar?.vertical)
 }

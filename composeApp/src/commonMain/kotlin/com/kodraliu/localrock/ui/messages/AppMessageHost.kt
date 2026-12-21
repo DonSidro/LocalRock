@@ -11,10 +11,15 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.kodraliu.localrock.ui.adaptive.LocalBannerTop
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -74,18 +79,21 @@ fun MessageBannerArea(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .then(if (index == 0) Modifier.windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+                                .union(WindowInsets(top = LocalBannerTop.current.dp))
+                        ) else Modifier)
                         .then(if (open != null) Modifier.clickable { onOpenDevice(open) } else Modifier)
-                        // Only the top banner sits under the status bar.
-                        .then(if (index == 0) Modifier.statusBarsPadding() else Modifier)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(v.icon, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(banner.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     if (banner.dismissible) {
-                        IconButton(onClick = { center.dismissBanner(banner.key) }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { center.dismissBanner(banner.key) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -124,7 +132,7 @@ fun BoxScope.TransientMessageHost(center: MessageCenter) {
                 modifier = Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                     .padding(16.dp),
             ) {
                 Row(
@@ -134,8 +142,8 @@ fun BoxScope.TransientMessageHost(center: MessageCenter) {
                 ) {
                     Icon(v.icon, contentDescription = null, modifier = Modifier.size(20.dp))
                     Text(msg.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { current = null }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { current = null }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(20.dp))
                     }
                 }
             }

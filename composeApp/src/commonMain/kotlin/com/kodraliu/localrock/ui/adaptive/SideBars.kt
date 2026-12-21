@@ -1,6 +1,7 @@
 package com.kodraliu.localrock.ui.adaptive
 
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -69,29 +71,44 @@ private val LocalSideBarHost = compositionLocalOf<SideBarHost?> { null }
 @Composable
 fun SideBarFrame(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val host = remember { SideBarHost() }
-    val atStart by ReservedAreas.barAtStart.collectAsState()
+    val systemBar by ReservedAreas.bar.collectAsState()
+    val atStart = systemBar?.atStart == true
     val shown = host.bars.lastOrNull()?.takeIf { LocalWindowLayout.current.sideBars }
     val edge = if (atStart) WindowInsetsSides.Start else WindowInsetsSides.End
-    CompositionLocalProvider(LocalSideBarHost provides host) {
+    val direction = LocalLayoutDirection.current
+    val left = atStart == (direction == LayoutDirection.Ltr)
+    val density = LocalDensity.current
+    val size = LocalWindowInfo.current.containerSize
+    val windowWidth = size.width / density.density
+    val windowHeight = size.height / density.density
+    val guide = systemBar?.frame?.takeIf { it.right <= windowWidth + 1 && it.bottom <= windowHeight + 1 }
+    val insets = WindowInsets.safeDrawing
+    val sidePx = if (left) insets.getLeft(density, direction) else insets.getRight(density, direction)
+    val width = railWidthDp(guide, left, windowWidth, sidePx / density.density)
+    val occlusions by ReservedAreas.occlusions.collectAsState()
+    val rail = if (shown == null) 0f else width
+    val bannerTop = topObstruction(occlusions, if (left) rail else 0f,
+        if (left) windowWidth else windowWidth - rail, windowHeight)
+    CompositionLocalProvider(LocalSideBarHost provides host, LocalBannerTop provides bannerTop) {
         // content stays at one place in the tree whether or not the rail shows, so it keeps its state.
         Row(modifier) {
-            if (atStart && shown != null) BarRail(shown, atStart = true)
+            if (atStart && shown != null) BarRail(shown, atStart, width, guide)
             Box(
                 Modifier.weight(1f)
                     .then(if (shown != null) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(edge)) else Modifier),
             ) { content() }
-            if (!atStart && shown != null) BarRail(shown, atStart = false)
+            if (!atStart && shown != null) BarRail(shown, atStart, width, guide)
         }
     }
 }
 
 @Composable
-private fun BarRail(bar: SideBar, atStart: Boolean) {
+private fun BarRail(bar: SideBar, atStart: Boolean, width: Float, guide: Rect?) {
     // Buttons moved from a top bar keep its colors, so a dark bar (camera) keeps its light icons.
     // A screen's own rail content sits on the rail's own surface.
     val rail = bar.rail
     val colors = bar.colors.takeIf { rail == null }
-    SideRail(atStart = atStart, containerColor = colors?.containerColor, contentColor = colors?.actionIconContentColor) {
+    SideRail(atStart = atStart, widthDp = width, guide = guide, containerColor = colors?.containerColor, contentColor = colors?.actionIconContentColor) {
         if (rail != null) {
             rail()
         } else {
@@ -107,18 +124,29 @@ private fun BarRail(bar: SideBar, atStart: Boolean) {
     }
 }
 
-private val RAIL_MIN_WIDTH = 84.dp
+internal val LocalBannerTop = compositionLocalOf { 0f }
+
+// The guide already includes system spacing. Reserve its strip exactly once.
+internal fun railWidthDp(guide: Rect?, left: Boolean, windowWidth: Float, fallbackInset: Float): Float {
+    val width = guide?.let { if (left) it.right else windowWidth - it.left }
+    return if (width != null && width in 1f..(windowWidth / 2)) maxOf(56f, width)
+    else maxOf(84f, fallbackInset)
+}
+
+// A camera island can float below the edge, with no status bar touching y=0.
+internal fun topObstruction(covers: List<Rect>, left: Float, right: Float, height: Float): Float =
+    covers.filter { it.right > left && it.left < right && it.top < height / 2 && it.bottom <= height }
+        .maxOfOrNull { it.bottom.coerceAtLeast(0f) } ?: 0f
 
 /**
- * A vertical toolbar on one window edge, as Apple asks for on iPhone Duo. It fills the strip the
- * system's vertical bar reserves (the safe-area inset on that edge, at least 84 dp), on a slightly
- * lighter surface with a 1 dp divider on its inner side. It starts below whatever covers the top of
- * that strip (the outer camera and the vertical status bar, as iOS reports them), below the fold in
- * laptop pose, and ends above the home indicator.
+ * Use the system bar guide when available. Elsewhere fall back to safe drawing insets.
+ * The rail spans the window independently of the banner stack.
  */
 @Composable
-fun SideRail(
-    atStart: Boolean = false,
+private fun SideRail(
+    atStart: Boolean,
+    widthDp: Float,
+    guide: Rect?,
     modifier: Modifier = Modifier,
     containerColor: Color? = null,
     contentColor: Color? = null,
@@ -130,23 +158,23 @@ fun SideRail(
     var bounds by remember { mutableStateOf<Rect?>(null) }
     val safeTop = WindowInsets.safeDrawing.getTop(density).toFloat()
     val topPx = bounds?.let { b ->
-        val covered = occludedBelow(occlusions.map { it.timesDensity(density.density) }, b.left, b.right, b.top)
+        val covered = topObstruction(occlusions.map { it.timesDensity(density.density) }, b.left, b.right, b.bottom)
+        val start = maxOf(covered, (guide?.top ?: 0f) * density.density, safeTop)
         val belowFold = fold?.let { (it.bottom - b.top).coerceAtLeast(0f) } ?: 0f
-        maxOf(covered, belowFold, safeTop)
+        maxOf(start - b.top, belowFold)
     } ?: safeTop
     val divider = MaterialTheme.colorScheme.outlineVariant
     // The inset-width modifiers skip their child entirely for a zero inset.
     val direction = LocalLayoutDirection.current
     val left = atStart == (direction == LayoutDirection.Ltr)
-    val insets = WindowInsets.safeDrawing
-    val sidePx = if (left) insets.getLeft(density, direction) else insets.getRight(density, direction)
-    val railWidth = maxOf(RAIL_MIN_WIDTH, with(density) { sidePx.toDp() })
+    val bottom = if (guide == null) 0f else
+        ((bounds?.bottom ?: 0f) / density.density - guide.bottom).coerceAtLeast(0f)
     Surface(
         color = containerColor ?: MaterialTheme.colorScheme.surfaceContainer,
         contentColor = contentColor ?: MaterialTheme.colorScheme.onSurface,
         modifier = modifier
             .fillMaxHeight()
-            .width(railWidth)
+            .width(widthDp.dp)
             .onGloballyPositioned { bounds = it.boundsInWindow() }
             .drawBehind {
                 val x = if (left) size.width - 0.5f else 0.5f
@@ -157,7 +185,8 @@ fun SideRail(
             Modifier
                 .fillMaxHeight()
                 .padding(top = with(density) { topPx.toDp() })
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+                    .union(WindowInsets(bottom = bottom.dp)))
                 .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -171,7 +200,7 @@ private fun Rect.timesDensity(d: Float) = Rect(left * d, top * d, right * d, bot
 /**
  * [TopAppBar] that hands its buttons to the nearest [SideBarFrame] when the layout uses side bars,
  * keeping only the title at the top. Everywhere else it is a plain [TopAppBar].
- * A screen that passes [rail] fills the side rail itself, its back button included.
+ * A screen that passes [rail] supplies its own navigation and places the title in its content.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -199,5 +228,6 @@ fun AppTopBar(
         host.bars.add(bar)
         onDispose { host.bars.remove(bar) }
     }
-    TopAppBar(title = title, modifier = modifier, colors = colors)
+    // The compact map supplies a custom rail and places its title in the status card.
+    if (rail == null) TopAppBar(title = title, modifier = modifier, colors = colors)
 }

@@ -55,8 +55,23 @@ class FoldTest {
     fun the_rail_starts_below_what_covers_the_top_of_its_edge() {
         // iPhone Duo outer display: vertical status bar 382..466 x 0..174, camera inside it.
         val covers = listOf(Rect(382f, 0f, 466f, 174f), Rect(400f, 29f, 437f, 66f))
-        assertEquals(174f, occludedBelow(covers, 382f, 466f, 0f))
-        assertEquals(0f, occludedBelow(covers, 0f, 300f, 0f)) // nothing over the other edge
-        assertEquals(124f, occludedBelow(covers, 382f, 466f, 50f)) // rail starting lower down
+        assertEquals(174f, topObstruction(covers, 382f, 466f, 678f))
+        assertEquals(0f, topObstruction(covers, 0f, 382f, 678f)) // nothing over the other edge
+        assertEquals(66f, topObstruction(covers.drop(1), 0f, 466f, 678f))
+    }
+
+    @Test
+    fun bar_guide_replaces_the_fallback_inset_on_either_edge() {
+        assertEquals(64f, railWidthDp(Rect(402f, 152f, 466f, 650f), false, 466f, 84f))
+        assertEquals(64f, railWidthDp(Rect(0f, 152f, 64f, 650f), true, 466f, 84f))
+        assertEquals(84f, railWidthDp(null, false, 466f, 0f))
+    }
+
+    @Test
+    fun native_bar_placement_overrides_aspect_ratio() {
+        val inner = iosWindowLayout(true, true, 669f, 951f, FoldBounds(334f, 0f, 335f, 951f, false))
+        assertEquals(false, inner.copy(verticalBar = false).sideBars)
+        val landscape = iosWindowLayout(true, true, 951f, 669f, null)
+        assertEquals(true, landscape.copy(verticalBar = true).sideBars)
     }
 }

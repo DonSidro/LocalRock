@@ -68,16 +68,18 @@ fun App(container: AppContainer) {
         MaterialTheme(colorScheme = colorScheme) {
             ProvideWindowLayout {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(Modifier.fillMaxSize()) {
-                        val banners by container.messages.banners.collectAsState()
-                        MessageBannerArea(container.messages, onOpenDevice = container::requestOpenDevice)
-                        // A banner already sits under the status bar, so the screen below must not
-                        // leave room for it a second time.
-                        val belowBanner = if (banners.isEmpty()) Modifier
-                        else Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                        Box(Modifier.weight(1f).then(belowBanner)) {
-                            SideBarFrame(modifier = Modifier.fillMaxSize()) { AppNavHost() }
-                            TransientMessageHost(container.messages)
+                    SideBarFrame(modifier = Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize()) {
+                            val banners by container.messages.banners.collectAsState()
+                            MessageBannerArea(container.messages, onOpenDevice = container::requestOpenDevice)
+                            // A banner already sits under the status bar, so the screen below must not
+                            // leave room for it a second time.
+                            val belowBanner = if (banners.isEmpty()) Modifier
+                            else Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                            Box(Modifier.weight(1f).then(belowBanner)) {
+                                AppNavHost()
+                                TransientMessageHost(container.messages)
+                            }
                         }
                     }
                 }

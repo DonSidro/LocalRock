@@ -7,6 +7,7 @@ import ComposeApp
 /// the system's vertical bar is on. The shared code reads it all from `ReservedAreas`.
 final class DuoHostController: UIViewController {
     private let content: UIViewController
+    private var verticalGuide: UILayoutGuide?
 
     init(content: UIViewController) {
         self.content = content
@@ -26,6 +27,11 @@ final class DuoHostController: UIViewController {
         content.didMove(toParent: self)
         #if compiler(>=6.4) && !targetEnvironment(macCatalyst)
         if #available(iOS 27.1, *) {
+            updateBarGuide()
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
+                (self: Self, _) in
+                self.updateBarGuide()
+            }
             // A pose change can leave the window size unchanged.
             view.addInteraction(UIHingeInteraction { [weak self] _, _ in
                 self?.view.setNeedsLayout()
@@ -33,6 +39,23 @@ final class DuoHostController: UIViewController {
         }
         #endif
     }
+
+    #if compiler(>=6.4) && !targetEnvironment(macCatalyst)
+    @available(iOS 27.1, *)
+    private func updateBarGuide() {
+        let edge: NSDirectionalRectEdge
+        switch traitCollection.verticalBarEdge {
+        case .leading: edge = .leading
+        case .trailing: edge = .trailing
+        default:
+            verticalGuide = nil
+            view.setNeedsLayout()
+            return
+        }
+        verticalGuide = content.view.layoutGuide(for: .bar(onEdge: edge))
+        view.setNeedsLayout()
+    }
+    #endif
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -65,7 +88,9 @@ final class DuoHostController: UIViewController {
         areas.setOcclusions(frames: view.reservedRegions(kind: .occlusion).filter { $0.isActive }.map {
             ReservedFrame(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height)
         })
-        areas.setBarAtStart(atStart: traitCollection.verticalBarEdge == .leading)
+        let frame = verticalGuide?.layoutFrame ?? .zero
+        areas.setBar(vertical: verticalGuide != nil, atStart: traitCollection.verticalBarEdge == .leading,
+                     x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
         #endif
     }
 }

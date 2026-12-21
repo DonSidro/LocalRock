@@ -35,6 +35,7 @@ data class WindowLayout(
     val mode: LayoutMode,
     val foldBoundsDp: FoldBounds? = null,
     val halfSplit: Boolean = false,
+    val verticalBar: Boolean? = null,
 ) {
     val twoPane: Boolean get() = mode == LayoutMode.TwoPane || mode == LayoutMode.Tabletop
 
@@ -42,7 +43,8 @@ data class WindowLayout(
      * Toolbars go in a vertical rail at the side, so content keeps the height: on short windows, and
      * on a foldable's inner display (split at the hinge), as on its outer one. iPads and tablets keep top bars.
      */
-    val sideBars: Boolean get() = mode == LayoutMode.CompactShort || (mode == LayoutMode.TwoPane && halfSplit)
+    val sideBars: Boolean get() = mode != LayoutMode.Tabletop &&
+        (verticalBar ?: (mode == LayoutMode.CompactShort || (mode == LayoutMode.TwoPane && halfSplit)))
 }
 
 private const val TWO_PANE_MIN_WIDTH_DP = 600f

@@ -322,7 +322,9 @@ fun VacuumDetailScreen(
     // Short windows (iPhone Duo's outer display, phones in landscape) put the controls in a side rail.
     val sideBars = layout.sideBars
     val tabletop = layout.mode == LayoutMode.Tabletop
-    BackHandler(enabled = twoPane && sidePaneShowsPanel(panel)) { panel = null }
+    val backClosesPanel = twoPane && sidePaneShowsPanel(panel)
+    val navigateBack: () -> Unit = { if (backClosesPanel) panel = null else onBack() }
+    BackHandler(enabled = backClosesPanel, onBack = navigateBack)
     val routines by viewModel.routines.collectAsState()
     var recoverLoading by remember { mutableStateOf(false) }
     var recoverTick by remember { mutableIntStateOf(0) }
@@ -708,7 +710,9 @@ fun VacuumDetailScreen(
                 cleanProgress = cleanProgress,
                 lastCleanArea = lastCleanArea,
                 onHistory = onHistory,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (sideBars) 16.dp else 10.dp),
+                deviceName = if (sideBars) viewModel.deviceName else null,
+                modifier = if (sideBars) Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    else Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
             )
             if (!sideBars) {
                 ControlBar(
@@ -777,8 +781,8 @@ fun VacuumDetailScreen(
                 }
             },
             navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
+                IconButton(onClick = navigateBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (backClosesPanel) "Back to overview" else "Go back")
                 }
             },
             actions = {
@@ -830,12 +834,8 @@ fun VacuumDetailScreen(
                         if (current == null) {
                             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { ControlBand() }
                         } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { panel = null }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                                }
-                                Text(current.title(), style = MaterialTheme.typography.titleLarge)
-                            }
+                            Text(current.title(), style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                             PanelBody(current)
                         }
                     }
@@ -869,15 +869,8 @@ fun VacuumDetailScreen(
                         Column(Modifier.weight(1f).fillMaxWidth()) {
                             val headed = panel.takeIf { sidePaneShowsPanel(it) }
                             if (headed != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    IconButton(onClick = { panel = null }) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                                    }
-                                    Text(headed.title(), style = MaterialTheme.typography.titleLarge)
-                                }
+                                Text(headed.title(), style = MaterialTheme.typography.titleLarge,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                                 PanelBody(headed)
                             } else {
                                 val smart = isSmartModeSet(status.fanPower, status.waterBoxCustomMode, mopMode)
@@ -920,9 +913,8 @@ fun VacuumDetailScreen(
                 }
             }
 
-            // The map is the screen. Status and controls sit in a fixed band beneath it so the hero
-            // never scrolls out of view and the primary action never moves under the thumb.
-            // On a partly folded iPhone Duo in laptop pose the map ends at the fold, controls below it.
+            sideBars -> CompactMapLayout(map = { MapHero(it, false) }, status = ControlBand)
+
             else -> AboveAndBelowFold(
                 top = { MapHero(Modifier.fillMaxSize(), false) },
                 bottom = { ControlBand() },
@@ -1002,6 +994,20 @@ fun VacuumDetailScreen(
     }
 }
 
+
+/** The rail owns its edge. Measure the status band first and give the map every remaining pixel. */
+@Composable
+internal fun CompactMapLayout(map: @Composable (Modifier) -> Unit, status: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
+    ) {
+        map(Modifier.weight(1f).fillMaxWidth())
+        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
+            status()
+        }
+    }
+}
 
 @Composable
 private fun MapHeroSection(
@@ -1599,6 +1605,7 @@ private fun StatusBar(
     cleanProgress: CleanProgress,
     lastCleanArea: Long?,
     onHistory: () -> Unit,
+    deviceName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     // clean_area is reported in mm²; show m² with one decimal.
@@ -1661,6 +1668,10 @@ private fun StatusBar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (deviceName != null) {
+                    Text(deviceName, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1896,7 +1907,7 @@ private fun ColumnScope.ControlRail(
         enabled = !busy,
         shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-        modifier = Modifier.width(72.dp).heightIn(min = 80.dp),
+        modifier = Modifier.width(72.dp).heightIn(min = 72.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(primary.icon, contentDescription = null, modifier = Modifier.size(24.dp))
