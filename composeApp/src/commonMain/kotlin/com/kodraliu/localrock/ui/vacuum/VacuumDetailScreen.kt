@@ -303,6 +303,7 @@ fun VacuumDetailScreen(
     }
     val floorMaps by viewModel.repository.floorMaps.collectAsState()
     val currentFloorFlag by viewModel.repository.currentFloorFlag.collectAsState()
+    val switchingFloor by viewModel.repository.floorSwitchLoading.collectAsState()
     val maxFloorMaps by viewModel.repository.maxFloorMaps.collectAsState()
     val unsavedMap by viewModel.repository.unsavedMapPresent.collectAsState()
     val mopMode by viewModel.repository.mopMode.collectAsState()
@@ -311,9 +312,9 @@ fun VacuumDetailScreen(
     val videoEnabled by viewModel.videoEnabled.collectAsState()
     val cameraAvailable = videoEnabled && liveViewSupported && experimentalCameraSupported(viewModel.modelName)
     val dockCapabilities by viewModel.dockCapabilities.collectAsState()
-    var selectedRoomIds by remember { mutableStateOf(emptyList<Int>()) }
+    var selectedRoomIds by remember(currentFloorFlag, switchingFloor) { mutableStateOf(emptyList<Int>()) }
 
-    var sessionRoomIds by remember { mutableStateOf(emptyList<Int>()) }
+    var sessionRoomIds by remember(currentFloorFlag, switchingFloor) { mutableStateOf(emptyList<Int>()) }
     var panel by remember { mutableStateOf<DetailPanel?>(null) }
     var openObstacle by remember { mutableStateOf<MapObstacle?>(null) }
     val layout = LocalWindowLayout.current
@@ -491,9 +492,14 @@ fun VacuumDetailScreen(
 
     fun cleanSelectedRooms() {
         val toClean = selectedRoomIds
-        sessionRoomIds = toClean
-        selectedRoomIds = emptyList()
-        viewModel.run { it.cleanRooms(toClean, if (status.cleanSequenceType == 1) 1 else cleaningCount) }
+        if (toClean.isEmpty()) return
+        val floor = currentFloorFlag
+        val repeats = if (status.cleanSequenceType == 1) 1 else cleaningCount
+        viewModel.run {
+            it.cleanRooms(toClean, repeats, floor)
+            sessionRoomIds = toClean
+            if (selectedRoomIds == toClean) selectedRoomIds = emptyList()
+        }
     }
 
     // One set of actions for the control band and the side rail, so the two cannot diverge.

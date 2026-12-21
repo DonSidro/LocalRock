@@ -24,6 +24,18 @@ class AuthRepositoryTest {
 
     private val settings = AppSettings(MapSettings()).also { it.writeLoginCredentials("a@b.c", "123456") }
 
+    @Test
+    fun server_switch_requires_logout() = runTest {
+        settings.setServerBaseUrl("https://home")
+        val auth = repo("", HttpStatusCode.OK)
+        auth.enterDemo()
+        auth.changeServer("https://other")
+        assertEquals("https://home", settings.serverBaseUrl.value)
+        auth.logout()
+        auth.changeServer("https://other")
+        assertEquals("https://other", settings.serverBaseUrl.value)
+    }
+
     private fun repo(
         body: String,
         status: HttpStatusCode,

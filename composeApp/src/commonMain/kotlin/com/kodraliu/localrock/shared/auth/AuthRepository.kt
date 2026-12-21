@@ -29,6 +29,15 @@ class AuthRepository(
         return runCatching { ProdJson.decodeFromString<UserData>(json) }.getOrNull()
     }
 
+    suspend fun changeServer(url: String) = sessionLock.withLock {
+        if (_userData.value != null || settings.serverBaseUrl.value == url) return@withLock
+        generation++
+        settings.clearHousehold()
+        settings.writeUserDataJson(null)
+        settings.writeLoginCredentials(null, null)
+        settings.setServerBaseUrl(url)
+    }
+
     suspend fun login(email: String, code: String): UserData {
         val ticket = sessionLock.withLock { ++generation }
         val data = loginApi.login(email, code)

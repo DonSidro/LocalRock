@@ -276,17 +276,17 @@ class VacuumRepository(
             }
         }
         mapPollJob = scope.launch {
-            var loaded = false
             while (isActive) {
                 mqttClient.connected.first { it }
                 runCatching { fetchMap() }
-                    .onSuccess { loaded = true }
-                    .onFailure { println("[VacLocal] fetchMap FAILED: ${it::class.simpleName}: ${it.message}") }
-                // Until a map has arrived, ask again soon: sitting out the idle minute after a
-                // failed first request left the screen without a map for up to two minutes.
+                    .onFailure {
+                        currentCoroutineContext().ensureActive()
+                        println("[VacLocal] fetchMap failed: ${it::class.simpleName}")
+                    }
+                // Retry promptly while the map is missing, including after a floor switch.
                 waitForNextMapPoll(
                     when {
-                        !loaded -> MAP_RETRY_MS
+                        _parsedMap.value == null -> MAP_RETRY_MS
                         _status.value.state in ACTIVE_STATES -> MAP_FAST_POLL_MS
                         else -> MAP_IDLE_POLL_MS
                     }
@@ -387,7 +387,10 @@ class VacuumRepository(
      * written first when it would clean them in another order. A robot that can't take the
      * sequence still cleans the rooms, in its own order.
      */
-    suspend fun cleanRooms(roomIds: List<Int>, repeat: Int = 1): V1Response {
+    suspend fun cleanRooms(roomIds: List<Int>, repeat: Int, floor: Int): V1Response {
+        if (_floorSwitchLoading.value || floor != _currentFloorFlag.value) {
+            throw MapEditException("Wait for the new floor to load, then select rooms on that map.")
+        }
         if (roomIds.distinct().size >= 2) writeCleanSequence { stored -> cleanSequenceFor(roomIds, stored) }
         return session.appSegmentClean(roomIds, repeat).requireOk("app_segment_clean")
     }
@@ -1724,6 +1727,7 @@ class VacuumRepository(
         runCatching { refreshStatus() }
         rawSegmentTable = null
         _parsedMap.value = null
+        _rooms.value = emptyList()
         runCatching { fetchMap() }
         // A Saros 20 took up to a minute to load the other map and kept sending the old one until
         // then, which showed under the new map's name (#54). Ask again often until it has caught up.
@@ -1809,7 +1813,13 @@ class VacuumRepository(
         try {
             val resp = session.fetchMap(sd, timeoutMs = 60_000L)
             val sizeKb = resp.data.size / 1024
-            val parsed = readMap(resp.data)
+            val parsed = try {
+                readMap(resp.data)
+            } catch (e: MapEditException) {
+                _parsedMap.value = null
+                _rooms.value = emptyList()
+                throw e
+            }
             _parsedMap.value = parsed
             if (parsed.rooms.isNotEmpty()) _rooms.value = parsed.rooms
             applyRoomNames()

@@ -82,7 +82,7 @@ class AppSettings(private val settings: Settings) {
         _themeMode.value = mode
     }
 
-    fun setServerBaseUrl(url: String?) {
+    internal fun setServerBaseUrl(url: String?) {
         if (url.isNullOrBlank()) {
             settings.remove(KEY_SERVER_BASE_URL)
             _serverBaseUrl.value = null

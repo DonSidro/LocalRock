@@ -35,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.ui.LocalAppContainer
+import kotlinx.coroutines.launch
 
 private const val SERVER_GUIDE_URL = "https://github.com/Python-roborock/local_roborock_server"
 
@@ -52,15 +54,16 @@ private const val SERVER_GUIDE_URL = "https://github.com/Python-roborock/local_r
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServerSetupScreen(onDone: () -> Unit, onBack: (() -> Unit)? = null) {
+fun ServerSetupScreen(onBack: (() -> Unit)? = null) {
     val container = LocalAppContainer.current
+    val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val savedUrl by container.appSettings.serverBaseUrl.collectAsState()
     val userData by container.authRepository.userData.collectAsState()
 
     var url by remember { mutableStateOf(savedUrl ?: "") }
     val trimmed = url.trim()
-    val looksValid = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+    val looksValid = validServerRoot(trimmed)
 
     Scaffold(
         topBar = {
@@ -128,7 +131,7 @@ fun ServerSetupScreen(onDone: () -> Unit, onBack: (() -> Unit)? = null) {
                     supportingText = {
                         Text(
                             if (url.isNotBlank() && !looksValid) {
-                                "Start with http:// or https://"
+                                "Use http:// or https:// with a host and optional port, without a path."
                             } else {
                                 // The Ktor client keeps only scheme/host/port, so a trailing path is
                                 // silently dropped — worth saying before someone debugs it for an hour.
@@ -143,8 +146,9 @@ fun ServerSetupScreen(onDone: () -> Unit, onBack: (() -> Unit)? = null) {
                 Button(
                     enabled = looksValid,
                     onClick = {
-                        container.appSettings.setServerBaseUrl(trimmed)
-                        onDone()
+                        // A changed address makes AppNavHost open Login automatically.
+                        if (trimmed == savedUrl) onBack?.invoke()
+                        else scope.launch { container.authRepository.changeServer(trimmed) }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Continue") }
@@ -174,5 +178,16 @@ fun ServerSetupScreen(onDone: () -> Unit, onBack: (() -> Unit)? = null) {
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+}
+
+private val serverRoot = Regex("""https?://([\p{L}\p{N}_.-]+|\[[0-9a-fA-F:.]+\])(?::([0-9]{1,5}))?/?""")
+
+internal fun validServerRoot(value: String): Boolean {
+    val (host, port) = serverRoot.matchEntire(value)?.destructured ?: return false
+    if (port.isNotEmpty() && port.toInt() !in 1..65535) return false
+    if (host.startsWith('[')) return ':' in host && host.any { it.isLetterOrDigit() }
+    return host.removeSuffix(".").split('.').all {
+        it.isNotEmpty() && !it.startsWith('-') && !it.endsWith('-')
     }
 }

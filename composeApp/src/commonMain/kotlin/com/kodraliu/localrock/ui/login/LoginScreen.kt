@@ -134,6 +134,7 @@ fun LoginScreen(onServerSetup: () -> Unit) {
             serverUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 Surface(
                     onClick = onServerSetup,
+                    enabled = !busy,
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),

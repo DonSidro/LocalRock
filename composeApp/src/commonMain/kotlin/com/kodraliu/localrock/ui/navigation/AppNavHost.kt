@@ -119,11 +119,6 @@ fun AppNavHost() {
             // Reached either as the first-run step (nothing to go back to) or from Login.
             val canGoBack = remember(entry) { navController.previousBackStackEntry != null }
             ServerSetupScreen(
-                onDone = {
-                    navController.navigate(Login) {
-                        popUpTo(navController.graph.id) { inclusive = true }
-                    }
-                },
                 onBack = if (canGoBack) ({ navController.popBackStack(); Unit }) else null,
             )
         }
@@ -151,7 +146,6 @@ fun AppNavHost() {
         composable<AppSettings> {
             SettingsScreen(
                 onDone = { navController.popBackStack() },
-                allowCancel = !serverUrl.isNullOrBlank(),
             )
         }
 

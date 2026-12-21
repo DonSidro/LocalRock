@@ -24,14 +24,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,14 +58,13 @@ private const val PRIVACY_URL = "https://donsidro.github.io/LocalRock/"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onDone: () -> Unit, allowCancel: Boolean) {
+fun SettingsScreen(onDone: () -> Unit) {
     val container = LocalAppContainer.current
     val uriHandler = LocalUriHandler.current
     val savedUrl by container.appSettings.serverBaseUrl.collectAsState()
     val themeMode by container.appSettings.themeMode.collectAsState()
     val userData by container.authRepository.userData.collectAsState()
 
-    var url by remember { mutableStateOf(savedUrl ?: "") }
     var showWhatsNew by remember { mutableStateOf(false) }
     val whatsNew = whatsNewFor(APP_VERSION)
 
@@ -76,10 +73,8 @@ fun SettingsScreen(onDone: () -> Unit, allowCancel: Boolean) {
             AppTopBar(
                 title = { Text("Settings") },
                 navigationIcon = {
-                    if (allowCancel) {
-                        IconButton(onClick = onDone) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
+                    IconButton(onClick = onDone) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
@@ -117,38 +112,14 @@ fun SettingsScreen(onDone: () -> Unit, allowCancel: Boolean) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                 SectionLabel("Connection")
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("Server URL") },
-                    placeholder = { Text("https://api-test.example.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                val demoMode by container.appSettings.demoMode.collectAsState()
+                Text(if (demoMode) "Demo mode" else savedUrl.orEmpty())
                 Text(
-                    "The address of your self-hosted LocalRock server on your network.",
+                    if (demoMode) "Exit the demo from the device list to connect to your server."
+                    else "To change servers, sign out from the device list, then tap the server address on the sign-in screen.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
-                Spacer(Modifier.height(4.dp))
-                Button(
-                    enabled = url.isNotBlank(),
-                    onClick = {
-                        container.appSettings.setServerBaseUrl(url.trim())
-                        onDone()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save") }
-                if (allowCancel) {
-                    TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-                }
-                if (userData == null) {
-                    TextButton(
-                        onClick = { container.authRepository.enterDemo() },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Explore the demo (no server needed)") }
-                }
 
                 // Alerts are about robots, and there are none to watch before signing in.
                 if (userData != null) {
