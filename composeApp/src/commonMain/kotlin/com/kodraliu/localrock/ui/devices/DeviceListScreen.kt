@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.ui.devices
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import com.kodraliu.localrock.ui.exceptBottom
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.rememberScrollState
@@ -45,7 +47,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -54,6 +55,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
+import com.kodraliu.localrock.ui.adaptive.hingeInWindowPx
+import com.kodraliu.localrock.ui.adaptive.isVerticalFold
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -88,7 +97,7 @@ fun DeviceListScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("My vacuums") },
                 actions = {
                     IconButton(onClick = onSettings) {
@@ -146,9 +155,18 @@ fun DeviceListScreen(
                 }
 
                 else -> {
+                    val hinge = hingeInWindowPx()?.takeIf { it.isVerticalFold }
+                    val density = LocalDensity.current
+                    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    var gridLeft by remember { mutableStateOf(0f) }
+                    val gap = with(density) { if (hinge == null) 10.dp else hinge.width.toDp() + 16.dp }
+                    val columns = remember(hinge, gridLeft, rtl) {
+                        if (hinge == null) GridCells.Adaptive(minSize = 320.dp)
+                        else HingeColumns(hinge.left - gridLeft, rtl)
+                    }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 320.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        columns = columns,
+                        modifier = Modifier.fillMaxSize().onGloballyPositioned { gridLeft = it.positionInWindow().x },
                         // Edge to edge: the grid scrolls behind the navigation bar and ends above it.
                         contentPadding = PaddingValues(
                             start = 16.dp,
@@ -156,7 +174,7 @@ fun DeviceListScreen(
                             end = 16.dp,
                             bottom = 16.dp + padding.calculateBottomPadding(),
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         error?.let { msg ->
@@ -193,7 +211,7 @@ fun DeviceListScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") }
-            },
+            }, modifier = Modifier.awayFromFold()
         )
     }
 }
@@ -417,3 +435,13 @@ private fun DeviceCard(
 /** The same amber as a warning banner, so a dock that needs upkeep reads the same in both places. */
 private val UPKEEP_CONTAINER = Color(0xFFFFE0B2)
 private val ON_UPKEEP_CONTAINER = Color(0xFF5C3A00)
+
+/** The side rail and safe insets can make the two usable regions different widths. */
+private data class HingeColumns(val hingeLeft: Float, val rtl: Boolean) : GridCells {
+    override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val usable = (availableSize - spacing).coerceAtLeast(0)
+        // 16 dp grid padding and 8 dp clearance on each side of the hinge.
+        val left = (hingeLeft.toInt() - 24.dp.roundToPx()).coerceIn(0, usable)
+        return if (rtl) listOf(usable - left, left) else listOf(left, usable - left)
+    }
+}

@@ -6,12 +6,12 @@ internal enum class DetailPanel { More, Routines, Rooms, Order, Dock, CleaningMo
 internal fun DetailPanel.title(): String = when (this) {
     DetailPanel.More -> "More actions"
     DetailPanel.Routines -> "Routines"
-    DetailPanel.Rooms -> "Rooms"
+    DetailPanel.Rooms -> "Select rooms"
     DetailPanel.Order -> "Clean order"
     DetailPanel.Dock -> "Dock & care"
     DetailPanel.CleaningMode -> "Cleaning mode"
     DetailPanel.Maps -> "Maps"
 }
 
-/** True when a panel is shown as a headed view in the wide-window side pane. `More` is the pane's home content, not a headed panel. */
-internal fun sidePaneShowsPanel(panel: DetailPanel?): Boolean = panel != null && panel != DetailPanel.More
+/** True when a panel is shown as a headed view in the wide-window side pane; with none, the pane shows the status overview. */
+internal fun sidePaneShowsPanel(panel: DetailPanel?): Boolean = panel != null

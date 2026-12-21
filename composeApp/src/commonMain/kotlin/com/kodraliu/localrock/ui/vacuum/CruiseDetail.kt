@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -135,7 +136,7 @@ internal fun CruiseRecordDetail(
             confirmButton = { TextButton(onClick = { enlarged = null }) { Text("Close") } },
             text = {
                 Image(image, "Cruise photo", Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Fit)
-            },
+            }, modifier = Modifier.awayFromFold()
         )
     }
 }

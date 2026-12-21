@@ -11,4 +11,21 @@
     <string name="login_code">Anmeldecode</string>
     <string name="login_error_failed">Anmeldung fehlgeschlagen</string>
     <string name="login_demo">Demo ausprobieren (kein Server nötig)</string>
+
+    <!-- Robot screen: iPhone Duo and other wide windows -->
+    <string name="duo_status">Status</string>
+    <string name="duo_cleaning_mode">Reinigungsmodus</string>
+    <string name="duo_cleaning_mode_more">Weitere Reinigungseinstellungen</string>
+    <string name="duo_dock">Station</string>
+    <string name="duo_select_rooms">Räume auswählen</string>
+    <string name="duo_rooms_hint_none">Tippe auf einen Raum in der Karte oder unten, um ihn hinzuzufügen.</string>
+    <string name="duo_rooms_hint">%1$d ausgewählt – zum Umsortieren ziehen. Tippe auf einen Raum in der Karte oder unten, um ihn hinzuzufügen.</string>
+    <string name="duo_other_rooms">Weitere Räume</string>
+    <string name="duo_room_settings">Einstellungen für %1$s</string>
+    <string name="duo_reorder">%1$s zum Umsortieren ziehen</string>
+    <string name="duo_move_up">Nach oben</string>
+    <string name="duo_move_down">Nach unten</string>
+    <string name="duo_clean_one_room">1 Raum reinigen</string>
+    <string name="duo_clean_rooms">%1$d Räume reinigen</string>
+    <string name="duo_map_tools">Kartenwerkzeuge</string>
 </resources>

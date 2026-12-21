@@ -16,6 +16,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.ui.LocalAppContainer
+import com.kodraliu.localrock.shared.model.Device
 import com.kodraliu.localrock.ui.devices.DeviceListScreen
 import com.kodraliu.localrock.ui.devices.DeviceListViewModel
 import com.kodraliu.localrock.ui.intro.SplashScreen
@@ -98,6 +99,12 @@ fun AppNavHost() {
         navController.navigate(VacuumGraph(target)) { popUpTo<DeviceList>() }
     }
 
+    val openDevice: (Device) -> Unit = { device ->
+        container.appSettings.setLastOpenedDuid(device.duid)
+        launchedIntoRobot = true
+        navController.navigate(VacuumGraph(device.duid))
+    }
+
     NavHost(navController = navController, startDestination = Splash) {
 
         composable<Splash> {
@@ -130,11 +137,7 @@ fun AppNavHost() {
             DeviceListScreen(
                 viewModel = viewModel,
                 onSettings = { navController.navigate(AppSettings) },
-                onDeviceClick = { device ->
-                    container.appSettings.setLastOpenedDuid(device.duid)
-                    launchedIntoRobot = true
-                    navController.navigate(VacuumGraph(device.duid))
-                },
+                onDeviceClick = openDevice,
                 onAddVacuum = { navController.navigate(AddVacuum()) },
                 onPairDevice = { duid -> navController.navigate(AddVacuum(duid)) },
             )

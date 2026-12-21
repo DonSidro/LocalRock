@@ -1,5 +1,8 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AboveAndBelowFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -12,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
@@ -82,7 +84,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -94,7 +95,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -109,25 +109,23 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -142,7 +140,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -156,9 +153,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
-import kotlin.math.sqrt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
@@ -192,10 +187,53 @@ import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
 import com.kodraliu.localrock.shared.vacuum.modelSubtitle
-import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import com.kodraliu.localrock.ui.AppColors
 import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
 import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.ScaffoldDefaults
+import com.kodraliu.localrock.ui.adaptive.LayoutMode
+import com.kodraliu.localrock.ui.adaptive.hingeInWindowPx
+import com.kodraliu.localrock.ui.adaptive.isVerticalFold
+import com.kodraliu.localrock.ui.adaptive.SplitAtFold
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material3.SegmentedButton
+import org.jetbrains.compose.resources.stringResource
+import com.kodraliu.localrock.resources.Res
+import com.kodraliu.localrock.resources.duo_status
+import com.kodraliu.localrock.resources.duo_cleaning_mode
+import com.kodraliu.localrock.resources.duo_cleaning_mode_more
+import com.kodraliu.localrock.resources.duo_dock
+import com.kodraliu.localrock.resources.duo_rooms_hint_none
+import com.kodraliu.localrock.resources.duo_rooms_hint
+import com.kodraliu.localrock.resources.duo_other_rooms
+import com.kodraliu.localrock.resources.duo_room_settings
+import com.kodraliu.localrock.resources.duo_reorder
+import com.kodraliu.localrock.resources.duo_move_up
+import com.kodraliu.localrock.resources.duo_move_down
+import com.kodraliu.localrock.resources.duo_clean_one_room
+import com.kodraliu.localrock.resources.duo_clean_rooms
+import com.kodraliu.localrock.resources.duo_map_tools
 import kotlinx.coroutines.delay
 
 
@@ -278,7 +316,11 @@ fun VacuumDetailScreen(
     var sessionRoomIds by remember { mutableStateOf(emptyList<Int>()) }
     var panel by remember { mutableStateOf<DetailPanel?>(null) }
     var openObstacle by remember { mutableStateOf<MapObstacle?>(null) }
-    val twoPane = LocalWindowLayout.current.twoPane
+    val layout = LocalWindowLayout.current
+    val twoPane = layout.twoPane
+    // Short windows (iPhone Duo's outer display, phones in landscape) put the controls in a side rail.
+    val sideBars = layout.sideBars
+    val tabletop = layout.mode == LayoutMode.Tabletop
     BackHandler(enabled = twoPane && sidePaneShowsPanel(panel)) { panel = null }
     val routines by viewModel.routines.collectAsState()
     var recoverLoading by remember { mutableStateOf(false) }
@@ -333,6 +375,10 @@ fun VacuumDetailScreen(
             roomModesLoaded = runCatching { viewModel.repository.fetchRoomCleanModes() }.isSuccess
         }
     }
+    // The side pane's room list shows each room's own suction and water.
+    LaunchedEffect(twoPane && panel == DetailPanel.Rooms, perRoomMode) {
+        if (twoPane && panel == DetailPanel.Rooms && perRoomMode) runCatching { viewModel.repository.fetchRoomCleanModes() }
+    }
     LaunchedEffect(panel == DetailPanel.Dock) {
         if (panel == DetailPanel.Dock) runCatching { viewModel.repository.fetchDockSettings() }
     }
@@ -377,7 +423,7 @@ fun VacuumDetailScreen(
                     viewModel.run("Looking for your pet") { it.startPetSearch() }
                 }) { Text("Start") }
             },
-            dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
         )
     }
 
@@ -389,6 +435,89 @@ fun VacuumDetailScreen(
         else selectedRoomIds + roomId
     }
     val onFloorSwitch: (Int) -> Unit = { flag -> viewModel.run { it.switchFloor(flag) } }
+
+    // Mode changes, shared by the Cleaning mode panel and the two-pane overview's chips.
+    val vacuumThenMop = status.cleanSequenceType == 1
+    val currentFan = status.fanPower?.takeUnless { it == VacuumFanPower.OFF } ?: VacuumFanPower.BALANCED
+    val currentWater = status.waterBoxCustomMode?.takeUnless { it == WaterBoxMode.OFF }
+        ?: if (supportsWaterSlide) WaterBoxMode.SLIDE_MEDIUM else WaterBoxMode.LOW
+    val currentRoute = mopMode ?: MopRoute.STANDARD
+    fun selectPlan(plan: CleanPlan, onError: ((String) -> Unit)? = null) {
+        val (planFan, planWater, planRoute) = when (plan) {
+            CleanPlan.SMART -> Triple(VacuumFanPower.SMART, WaterBoxMode.SMART, MopRoute.SMART)
+            CleanPlan.MANUAL -> Triple(
+                VacuumFanPower.BALANCED,
+                if (supportsWaterSlide) WaterBoxMode.SLIDE_MEDIUM else WaterBoxMode.LOW,
+                MopRoute.STANDARD,
+            )
+            CleanPlan.PER_ROOM -> Triple(VacuumFanPower.CUSTOM, WaterBoxMode.CUSTOM, MopRoute.CUSTOM)
+        }
+        viewModel.run(onError = onError) {
+            if (vacuumThenMop) {
+                it.setCleanSequenceType(0, planFan, planWater, planRoute)
+            } else {
+                it.setCleanMotorMode(planFan, planWater, planRoute)
+            }
+        }
+    }
+    /** [mode] as the Cleaning mode panel's tabs count them: 0 Vac & Mop, 1 Mop, 2 Vacuum, 3 Vac → Mop. */
+    fun selectMode(mode: Int, onError: ((String) -> Unit)? = null) {
+        val modeFan = if (mode == 1) VacuumFanPower.OFF else currentFan
+        val modeWater = if (mode == 2) WaterBoxMode.OFF else currentWater
+        val modeRoute = if (mode == 3 && !supportsCleanEfficiency &&
+            currentRoute != MopRoute.STANDARD && currentRoute != MopRoute.FAST
+        ) MopRoute.STANDARD else currentRoute
+        viewModel.run(onError = onError) {
+            if (mode == 3 || vacuumThenMop) {
+                it.setCleanSequenceType(
+                    if (mode == 3) 1 else 0, modeFan, modeWater, modeRoute,
+                    if (mode == 3 && supportsVacuumThenMopRepeat) 1 else null,
+                )
+            } else if (modeFan == VacuumFanPower.OFF) {
+                // The robot rejects turning suction off while water is also off.
+                it.setWaterBoxMode(modeWater)
+                it.setFanPower(modeFan)
+            } else {
+                it.setFanPower(modeFan)
+                it.setWaterBoxMode(modeWater)
+            }
+        }
+    }
+
+    val onEmptyDustbin: () -> Unit = { viewModel.run { it.collectDust() } }
+    val onWashMop: () -> Unit = { viewModel.run { it.washMop() } }
+    val onDryMop: () -> Unit = { viewModel.run { it.startDryer() } }
+    val onStopDry: () -> Unit = { viewModel.run { it.stopDryer() } }
+
+    fun cleanSelectedRooms() {
+        val toClean = selectedRoomIds
+        sessionRoomIds = toClean
+        selectedRoomIds = emptyList()
+        viewModel.run { it.cleanRooms(toClean, if (status.cleanSequenceType == 1) 1 else cleaningCount) }
+    }
+
+    // One set of actions for the control band and the side rail, so the two cannot diverge.
+    val controls = ControlActions(
+        onClean = {
+            sessionRoomIds = emptyList()
+            val order = viewModel.defaultCleanOrder()
+            viewModel.run("Cleaning started") { it.clean(order) }
+        },
+        onCleanRooms = { cleanSelectedRooms() },
+        onClearSelection = { selectedRoomIds = emptyList() },
+        onPause = { viewModel.run { it.pause() } },
+        onResume = { viewModel.run("Cleaning resumed") { it.resumeCleaning() } },
+        onStop = {
+            sessionRoomIds = emptyList()
+            viewModel.run { it.stopCleaning() }
+        },
+        onDock = {
+            sessionRoomIds = emptyList()
+            viewModel.run("Returning to dock") { it.dock() }
+        },
+        onCleaningMode = { panel = DetailPanel.CleaningMode },
+        onMore = { panel = DetailPanel.More },
+    )
 
     val PanelBody: @Composable (DetailPanel) -> Unit = { currentPanel ->
         when (currentPanel) {
@@ -404,21 +533,38 @@ fun VacuumDetailScreen(
                 onRetry = { viewModel.loadRoutines() },
             )
 
-            DetailPanel.Rooms -> RoomsSheetContent(
+            DetailPanel.Rooms -> if (twoPane) RoomsPaneContent(
                 rooms = parsedMap?.rooms ?: emptyList(),
                 selectedRoomIds = selectedRoomIds,
                 busy = busy,
-                onRoomToggle = { roomId ->
-                    selectedRoomIds = if (roomId in selectedRoomIds)
-                        selectedRoomIds.filter { it != roomId }
-                    else selectedRoomIds + roomId
+                summary = { roomId ->
+                    val own = if (perRoomMode) roomCleanModes.firstOrNull { it.segment == roomId } else null
+                    when {
+                        own != null -> roomModeSummary(own)
+                        isSmartModeSet(status.fanPower, status.waterBoxCustomMode, mopMode) -> CleanPlan.SMART.label
+                        else -> roomModeSummary(RoomCleanMode(roomId, status.fanPower ?: VacuumFanPower.BALANCED, status.waterBoxCustomMode ?: WaterBoxMode.OFF, currentRoute))
+                    }
                 },
+                onReorder = { selectedRoomIds = it },
+                onRoomToggle = onRoomTap,
+                onRoomSettings = { panel = DetailPanel.CleaningMode },
                 onCleanRooms = {
-                    val toClean = selectedRoomIds
-                    sessionRoomIds = toClean
-                    selectedRoomIds = emptyList()
                     panel = null
-                    viewModel.run { it.cleanRooms(toClean, if (status.cleanSequenceType == 1) 1 else cleaningCount) }
+                    cleanSelectedRooms()
+                },
+                onLoadMap = {
+                    panel = null
+                    viewModel.refreshMap()
+                },
+                onDefaultOrder = { panel = DetailPanel.Order },
+            ) else RoomsSheetContent(
+                rooms = parsedMap?.rooms ?: emptyList(),
+                selectedRoomIds = selectedRoomIds,
+                busy = busy,
+                onRoomToggle = onRoomTap,
+                onCleanRooms = {
+                    panel = null
+                    cleanSelectedRooms()
                 },
                 onLoadMap = {
                     panel = null
@@ -448,22 +594,20 @@ fun VacuumDetailScreen(
                 busy = busy,
                 dockSettings = dockSettings,
                 dockCapabilities = dockCapabilities,
-                onEmptyDustbin = { panel = null; viewModel.run { it.collectDust() } },
-                onWashMop = { panel = null; viewModel.run { it.washMop() } },
+                onEmptyDustbin = { panel = null; onEmptyDustbin() },
+                onWashMop = { panel = null; onWashMop() },
                 // Dry keeps the sheet open so the drying status row appears in place.
-                onDryMop = { viewModel.run { it.startDryer() } },
-                onStopDry = { viewModel.run { it.stopDryer() } },
+                onDryMop = onDryMop,
+                onStopDry = onStopDry,
                 onWashModeChange = { mode -> viewModel.run { repo -> repo.setWashMode(mode) } },
                 onWashFrequencyChange = { mode, minutes -> viewModel.run { repo -> repo.setWashFrequency(mode, minutes) } },
                 onAutoEmptyModeChange = { mode -> viewModel.run { repo -> repo.setAutoEmptyMode(mode) } },
             )
 
             DetailPanel.CleaningMode -> {
-                val vacuumThenMop = status.cleanSequenceType == 1
-                val fan = status.fanPower?.takeUnless { it == VacuumFanPower.OFF } ?: VacuumFanPower.BALANCED
-                val water = status.waterBoxCustomMode?.takeUnless { it == WaterBoxMode.OFF }
-                    ?: if (supportsWaterSlide) WaterBoxMode.SLIDE_MEDIUM else WaterBoxMode.LOW
-                val route = mopMode ?: MopRoute.STANDARD
+                val fan = currentFan
+                val water = currentWater
+                val route = currentRoute
                 // A refusal is shown in the sheet; the screen's own message would be behind it.
                 var modeError by remember { mutableStateOf<String?>(null) }
                 fun runMode(successMessage: String? = null, action: suspend (VacuumRepository) -> Unit) {
@@ -485,46 +629,8 @@ fun VacuumDetailScreen(
                     roomCleanModes = roomCleanModes,
                     roomModesLoaded = roomModesLoaded,
                     error = modeError,
-                    onPlanSelected = { plan ->
-                        val (planFan, planWater, planRoute) = when (plan) {
-                            CleanPlan.SMART -> Triple(VacuumFanPower.SMART, WaterBoxMode.SMART, MopRoute.SMART)
-                            CleanPlan.MANUAL -> Triple(
-                                VacuumFanPower.BALANCED,
-                                if (supportsWaterSlide) WaterBoxMode.SLIDE_MEDIUM else WaterBoxMode.LOW,
-                                MopRoute.STANDARD,
-                            )
-                            CleanPlan.PER_ROOM -> Triple(VacuumFanPower.CUSTOM, WaterBoxMode.CUSTOM, MopRoute.CUSTOM)
-                        }
-                        runMode {
-                            if (vacuumThenMop) {
-                                it.setCleanSequenceType(0, planFan, planWater, planRoute)
-                            } else {
-                                it.setCleanMotorMode(planFan, planWater, planRoute)
-                            }
-                        }
-                    },
-                    onModeSelected = { mode ->
-                        val modeFan = if (mode == 1) VacuumFanPower.OFF else fan
-                        val modeWater = if (mode == 2) WaterBoxMode.OFF else water
-                        val modeRoute = if (mode == 3 && !supportsCleanEfficiency &&
-                            route != MopRoute.STANDARD && route != MopRoute.FAST
-                        ) MopRoute.STANDARD else route
-                        runMode {
-                            if (mode == 3 || vacuumThenMop) {
-                                it.setCleanSequenceType(
-                                    if (mode == 3) 1 else 0, modeFan, modeWater, modeRoute,
-                                    if (mode == 3 && supportsVacuumThenMopRepeat) 1 else null,
-                                )
-                            } else if (modeFan == VacuumFanPower.OFF) {
-                                // The robot rejects turning suction off while water is also off.
-                                it.setWaterBoxMode(modeWater)
-                                it.setFanPower(modeFan)
-                            } else {
-                                it.setFanPower(modeFan)
-                                it.setWaterBoxMode(modeWater)
-                            }
-                        }
-                    },
+                    onPlanSelected = { plan -> modeError = null; selectPlan(plan) { modeError = it } },
+                    onModeSelected = { mode -> modeError = null; selectMode(mode) { modeError = it } },
                     onSaveRoomModes = { modes -> runMode("Room settings saved") { it.saveRoomCleanModes(modes) } },
                     onFanPowerSelected = { level -> runMode {
                         if (vacuumThenMop) it.setCleanMotorMode(level, water, route) else it.setFanPower(level)
@@ -584,157 +690,238 @@ fun VacuumDetailScreen(
         }
     }
 
-    // Status + controls live in one band so the phone and two-pane layouts cannot silently diverge.
+    // Status + controls live in one band so the phone layouts cannot silently diverge. With a side
+    // rail the buttons are in the rail and only the room selection and the status stay below the map.
     val ControlBand: @Composable () -> Unit = {
-        StatusBar(
-            status = status,
-            cleanProgress = cleanProgress,
-            lastCleanArea = lastCleanArea,
-            onHistory = onHistory,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-        )
+        Column {
+            if (sideBars && selectedRoomIds.isNotEmpty()) {
+                ControlChips(status, selectedRoomIds.size, controls, showModeChip = false, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+            }
+            StatusBar(
+                status = status,
+                cleanProgress = cleanProgress,
+                lastCleanArea = lastCleanArea,
+                onHistory = onHistory,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (sideBars) 16.dp else 10.dp),
+            )
+            if (!sideBars) {
+                ControlBar(
+                    status = status,
+                    busy = busy,
+                    selectedRoomCount = selectedRoomIds.size,
+                    actions = controls,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                )
+            }
+        }
+    }
 
-        ControlBar(
-            status = status,
+    val MapHero: @Composable (Modifier, Boolean) -> Unit = { modifier, toolbar ->
+        MapHeroSection(
+            deviceId = viewModel.repository.duid,
+            parsedMap = parsedMap,
+            offlineLines = offlineLines,
             busy = busy,
-            selectedRoomCount = selectedRoomIds.size,
-            onClean = {
-                sessionRoomIds = emptyList()
-                val order = viewModel.defaultCleanOrder()
-                viewModel.run("Cleaning started") { it.clean(order) }
+            selectedRoomIds = selectedRoomIds,
+            sessionRoomNames = sessionRoomNames,
+            floorMaps = floorMaps,
+            currentFloorFlag = currentFloorFlag,
+            rotationDegrees = mapRotation,
+            yaw3D = map3DYaw,
+            onYawBy = viewModel::turnMap3DBy,
+            tilt3D = map3DTilt,
+            onTiltBy = viewModel::tiltMap3DBy,
+            is3D = map3D,
+            onLoadMap = onLoadMap,
+            onRecover = onRecover,
+            onRoomTap = onRoomTap,
+            onObstacleTap = { openObstacle = it },
+            onFloorSwitch = onFloorSwitch,
+            onEditMap = onMapEdit,
+            // Each view keeps its own heading: this button turns whichever one is showing.
+            onRotate = { if (map3D) viewModel.turnMap3DBy(90f) else viewModel.rotateMap90() },
+            onToggle3D = { viewModel.setMap3D(!map3D) },
+            mapViewport = mapViewport,
+            faintRoute = status.state !in CLEANING_STATES && status.state != VacuumStateCodes.PAUSED,
+            toolbar = toolbar,
+            modifier = modifier,
+        )
+    }
+
+    // Over the map (short windows, the two-pane map pane) the bar takes the map's black, so the map
+    // reads as filling the screen with the title on top of it.
+    val mapBarColors = TopAppBarDefaults.topAppBarColors(
+        containerColor = MAP_HERO_BACKGROUND,
+        titleContentColor = Color.White,
+        navigationIconContentColor = Color.White,
+        actionIconContentColor = Color.White,
+    )
+    val TopBar: @Composable (overMap: Boolean) -> Unit = { overMap ->
+        AppTopBar(
+            title = {
+                Column {
+                    Text(viewModel.deviceName, style = MaterialTheme.typography.titleLarge)
+                    modelSubtitle(viewModel.deviceName, viewModel.modelDisplayName)?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (overMap) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             },
-            onCleanRooms = {
-                val toClean = selectedRoomIds
-                sessionRoomIds = toClean
-                selectedRoomIds = emptyList()
-                viewModel.run { it.cleanRooms(toClean, if (status.cleanSequenceType == 1) 1 else cleaningCount) }
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
+                }
             },
-            onClearSelection = { selectedRoomIds = emptyList() },
-            onPause = { viewModel.run { it.pause() } },
-            onResume = { viewModel.run("Cleaning resumed") { it.resumeCleaning() } },
-            onStop = {
-                sessionRoomIds = emptyList()
-                viewModel.run { it.stopCleaning() }
+            actions = {
+                if (cameraAvailable) {
+                    IconButton(onClick = { onMoreAction(MoreAction.CAMERA) }) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Video")
+                    }
+                }
+                // Two panes with top bars: the overview's header has the gear. With a side rail
+                // (foldable, unfolded) settings and the ⋯ menu go in the rail with Back.
+                if (!twoPane || sideBars || tabletop) {
+                    IconButton(onClick = onSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    }
+                }
+                if (twoPane && sideBars) {
+                    IconButton(onClick = { panel = DetailPanel.More }) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "More actions")
+                    }
+                }
             },
-            onDock = {
-                sessionRoomIds = emptyList()
-                viewModel.run("Returning to dock") { it.dock() }
-            },
-            onCleaningMode = { panel = DetailPanel.CleaningMode },
-            onMore = { panel = DetailPanel.More },
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            colors = if (overMap) mapBarColors else TopAppBarDefaults.topAppBarColors(),
+            rail = if (sideBars && !twoPane) ({ ControlRail(status, busy, selectedRoomIds.size, controls, onBack, onSettings) }) else null,
         )
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(viewModel.deviceName, style = MaterialTheme.typography.titleLarge)
-                        modelSubtitle(viewModel.deviceName, viewModel.modelDisplayName)?.let {
-                            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
-                    }
-                },
-                actions = {
-                    if (cameraAvailable) {
-                        IconButton(onClick = { onMoreAction(MoreAction.CAMERA) }) {
-                            Icon(Icons.Default.Videocam, contentDescription = "Video")
-                        }
-                    }
-                    IconButton(onClick = onSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                },
-            )
-        },
+        topBar = { if (!twoPane) TopBar(sideBars) },
+        // Two panes and laptop pose place their own bars, so each pane takes its own insets.
+        contentWindowInsets = if (twoPane) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
     ) { paddingValues ->
-        val dividerColor = MaterialTheme.colorScheme.outlineVariant
-        val MapHero: @Composable (Modifier) -> Unit = { modifier ->
-            MapHeroSection(
-                deviceId = viewModel.repository.duid,
-                parsedMap = parsedMap,
-                offlineLines = offlineLines,
-                busy = busy,
-                selectedRoomIds = selectedRoomIds,
-                sessionRoomNames = sessionRoomNames,
-                floorMaps = floorMaps,
-                currentFloorFlag = currentFloorFlag,
-                rotationDegrees = mapRotation,
-                yaw3D = map3DYaw,
-                onYawBy = viewModel::turnMap3DBy,
-                tilt3D = map3DTilt,
-                onTiltBy = viewModel::tiltMap3DBy,
-                is3D = map3D,
-                onLoadMap = onLoadMap,
-                onRecover = onRecover,
-                onRoomTap = onRoomTap,
-                onObstacleTap = { openObstacle = it },
-                onFloorSwitch = onFloorSwitch,
-                onEditMap = onMapEdit,
-                // Each view keeps its own heading: this button turns whichever one is showing.
-                onRotate = { if (map3D) viewModel.turnMap3DBy(90f) else viewModel.rotateMap90() },
-                onToggle3D = { viewModel.setMap3D(!map3D) },
-                mapViewport = mapViewport,
-                faintRoute = status.state !in CLEANING_STATES && status.state != VacuumStateCodes.PAUSED,
-                modifier = modifier,
-            )
-        }
-
-        if (twoPane) {
-            Row(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-                MapHero(Modifier.weight(1f).fillMaxSize())
-
-                Column(
-                    modifier = Modifier
-                        .widthIn(min = 320.dp, max = 480.dp)
-                        .fillMaxWidth(0.42f)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .drawBehind {
-                            drawLine(dividerColor, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
-                        },
-                ) {
+        when {
+            // Folding must never start a camera or motion session. Keep the current panel
+            // and selected rooms available below the map.
+            tabletop -> SplitAtFold(
+                modifier = Modifier.fillMaxSize(),
+                top = {
+                    Column(Modifier.fillMaxSize().background(MAP_HERO_BACKGROUND)) {
+                        TopBar(true)
+                        MapHero(Modifier.weight(1f).fillMaxWidth(), true)
+                    }
+                },
+                bottom = {
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .consumeWindowInsets(WindowInsets.navigationBars),
+                        Modifier.fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
                     ) {
-                        val headed = panel.takeIf { sidePaneShowsPanel(it) }
-                        if (headed != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                        val current = panel
+                        if (current == null) {
+                            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { ControlBand() }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { panel = null }) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                                 }
-                                Text(headed.title(), style = MaterialTheme.typography.titleMedium)
+                                Text(current.title(), style = MaterialTheme.typography.titleLarge)
                             }
-                            PanelBody(headed)
-                        } else {
-                            MoreActionsSheetContent(cameraAvailable = cameraAvailable, showFindPet = supportsPetSearch, onAction = onMoreAction)
+                            PanelBody(current)
                         }
                     }
+                },
+            )
 
-                    ControlBand()
+            twoPane -> {
+                val density = LocalDensity.current
+                // iPhone Duo's inner display: the panes meet at the hinge, or at the middle when it is not reported.
+                val hinge = if (layout.halfSplit) hingeInWindowPx()?.takeIf { it.isVerticalFold } else null
+                var rowX by remember { mutableStateOf(0f) }
+                Row(Modifier.fillMaxSize().onGloballyPositioned { rowX = it.positionInWindow().x }) {
+                    val mapWidth = if (hinge != null) Modifier.width(with(density) { (hinge.left - rowX).coerceAtLeast(0f).toDp() }) else Modifier.weight(1f)
+                    Column(mapWidth.fillMaxHeight().background(MAP_HERO_BACKGROUND)) {
+                        TopBar(true)
+                        MapHero(Modifier.weight(1f).fillMaxWidth(), true)
+                    }
+                    if (hinge != null) Spacer(Modifier.width(with(density) { hinge.width.toDp() }).fillMaxHeight())
+                    else VerticalDivider()
+                    val sideWidth = when {
+                        hinge != null -> Modifier.weight(1f)
+                        layout.halfSplit -> Modifier.fillMaxWidth(0.5f)
+                        else -> Modifier.widthIn(min = 320.dp, max = 480.dp).fillMaxWidth(0.42f)
+                    }
+                    Column(
+                        sideWidth
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom)),
+                    ) {
+                        Column(Modifier.weight(1f).fillMaxWidth()) {
+                            val headed = panel.takeIf { sidePaneShowsPanel(it) }
+                            if (headed != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(onClick = { panel = null }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                    }
+                                    Text(headed.title(), style = MaterialTheme.typography.titleLarge)
+                                }
+                                PanelBody(headed)
+                            } else {
+                                val smart = isSmartModeSet(status.fanPower, status.waterBoxCustomMode, mopMode)
+                                StatusOverview(
+                                    status = status,
+                                    cleanProgress = cleanProgress,
+                                    lastCleanArea = lastCleanArea,
+                                    busy = busy,
+                                    onHistory = onHistory,
+                                    onSettings = onSettings.takeUnless { sideBars },
+                                    modeChips = modeChipsFor(supportsSmartPlan || smart, supportsVacuumThenMop || vacuumThenMop),
+                                    selectedChip = selectedModeChip(status.fanPower, status.waterBoxCustomMode, mopMode, status.cleanSequenceType),
+                                    onChip = { chip ->
+                                        when {
+                                            chip == ModeChip.SMART -> selectPlan(CleanPlan.SMART)
+                                            // Leaving SmartPlan or per-room settings needs the full panel's choices.
+                                            smart || perRoomMode -> panel = DetailPanel.CleaningMode
+                                            else -> selectMode(chip.tab)
+                                        }
+                                    },
+                                    onModeDetails = { panel = DetailPanel.CleaningMode },
+                                    dockKnown = status.dockType.let { it != null && it != 0 },
+                                    dock = { DockControlTab(status, busy, onEmptyDustbin, onWashMop, onDryMop, onStopDry) },
+                                )
+                            }
+                        }
+                        // The rooms pane ends in its own Clean button.
+                        if (panel != DetailPanel.Rooms) {
+                            ControlBar(
+                                status = status,
+                                busy = busy,
+                                selectedRoomCount = selectedRoomIds.size,
+                                actions = controls,
+                                showModeChip = false,
+                                showMore = !sideBars,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
                 }
             }
-        } else {
+
             // The map is the screen. Status and controls sit in a fixed band beneath it so the hero
             // never scrolls out of view and the primary action never moves under the thumb.
-            Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-                MapHero(Modifier.weight(1f).fillMaxSize())
-
-                ControlBand()
-            }
+            // On a partly folded iPhone Duo in laptop pose the map ends at the fold, controls below it.
+            else -> AboveAndBelowFold(
+                top = { MapHero(Modifier.fillMaxSize(), false) },
+                bottom = { ControlBand() },
+                modifier = Modifier.fillMaxSize().padding(paddingValues),
+            )
         }
     }
 
@@ -837,6 +1024,7 @@ private fun MapHeroSection(
     mapViewport: LiveMapViewport,
     faintRoute: Boolean,
     modifier: Modifier = Modifier,
+    toolbar: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     // Black in both themes, as in the Roborock app: the bright room colours need it, and the gaps in
@@ -871,7 +1059,24 @@ private fun MapHeroSection(
         // Refresh and Edit map are the only controls on top of the map; camera, remote and map
         // recovery live in the More sheet so the hero reads as one surface. Edit sits in the
         // opposite corner so the two can't be confused, and only once there is a map to edit.
-        if (parsedMap != null) {
+        if (toolbar) {
+            MapToolbar(
+                hasMap = parsedMap != null,
+                busy = busy,
+                is3D = is3D,
+                floorMaps = floorMaps,
+                currentFloorFlag = currentFloorFlag,
+                onFloorSwitch = onFloorSwitch,
+                onMaps = onRecover,
+                onEditMap = onEditMap,
+                onRotate = onRotate,
+                onToggle3D = onToggle3D,
+                onRefresh = onLoadMap,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+            )
+        }
+
+        if (!toolbar && parsedMap != null) {
             FilledTonalIconButton(
                 onClick = onEditMap,
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp),
@@ -880,7 +1085,7 @@ private fun MapHeroSection(
             }
         }
 
-        FilledTonalIconButton(
+        if (!toolbar) FilledTonalIconButton(
             onClick = onLoadMap,
             enabled = !busy,
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
@@ -889,7 +1094,7 @@ private fun MapHeroSection(
             else Icon(Icons.Default.Refresh, contentDescription = "Refresh map", modifier = Modifier.size(22.dp))
         }
 
-        if (parsedMap != null) {
+        if (!toolbar && parsedMap != null) {
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -906,10 +1111,11 @@ private fun MapHeroSection(
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(12.dp),
+                // Beside the toolbar when there is one.
+                .padding(start = if (toolbar) 76.dp else 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (floorMaps.size > 1) {
+            if (!toolbar && floorMaps.size > 1) {
                 FloorPicker(
                     floorMaps = floorMaps,
                     currentFloorFlag = currentFloorFlag,
@@ -921,6 +1127,70 @@ private fun MapHeroSection(
                 SessionRoomsBadge(roomNames = sessionRoomNames)
             }
             OfflineSnapshotBadge(offlineLines)
+        }
+    }
+}
+
+/**
+ * The map's tools as one floating vertical bar at the map's leading edge (wide windows): maps,
+ * edit, rotate, 2D/3D and refresh. With several saved maps, the maps button lists them to switch.
+ */
+@Composable
+private fun MapToolbar(
+    hasMap: Boolean,
+    busy: Boolean,
+    is3D: Boolean,
+    floorMaps: List<FloorMap>,
+    currentFloorFlag: Int,
+    onFloorSwitch: (Int) -> Unit,
+    onMaps: () -> Unit,
+    onEditMap: () -> Unit,
+    onRotate: () -> Unit,
+    onToggle3D: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var floorsOpen by remember { mutableStateOf(false) }
+    val toolsLabel = stringResource(Res.string.duo_map_tools)
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f),
+        modifier = modifier.semantics { contentDescription = toolsLabel },
+    ) {
+        Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box {
+                IconButton(onClick = { if (floorMaps.size > 1) floorsOpen = true else onMaps() }, enabled = !busy) {
+                    Icon(Icons.Default.Layers, contentDescription = floorMaps.find { it.mapFlag == currentFloorFlag }?.name ?: "Maps")
+                }
+                DropdownMenu(expanded = floorsOpen, onDismissRequest = { floorsOpen = false }) {
+                    floorMaps.forEach { floor ->
+                        val selected = floor.mapFlag == currentFloorFlag
+                        DropdownMenuItem(
+                            text = { Text(floor.name) },
+                            leadingIcon = {
+                                if (selected) Icon(Icons.Default.Check, contentDescription = "Loaded")
+                                else Spacer(Modifier.size(24.dp))
+                            },
+                            onClick = {
+                                floorsOpen = false
+                                if (!selected) onFloorSwitch(floor.mapFlag)
+                            },
+                        )
+                    }
+                    DropdownMenuItem(text = { Text("Maps") }, onClick = { floorsOpen = false; onMaps() })
+                }
+            }
+            if (hasMap) {
+                IconButton(onClick = onEditMap) { Icon(Icons.Default.Edit, contentDescription = "Edit map") }
+                IconButton(onClick = onRotate) { Icon(Icons.Default.RotateRight, contentDescription = "Rotate map 90°") }
+                IconButton(onClick = onToggle3D) {
+                    Text(if (is3D) "3D" else "2D", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+            }
+            IconButton(onClick = onRefresh, enabled = !busy) {
+                if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.Refresh, contentDescription = "Refresh map")
+            }
         }
     }
 }
@@ -1294,15 +1564,15 @@ internal fun VacuumMapImage(
 @Composable
 private fun MapEmptyState(busy: Boolean, onLoadMap: () -> Unit, onRecover: () -> Unit, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Default.Map, null, Modifier.size(48.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Default.Map, null, Modifier.size(48.dp), Color.White.copy(alpha = 0.8f))
         Spacer(Modifier.height(16.dp))
-        Text("No map loaded", style = MaterialTheme.typography.titleMedium)
+        Text("No map loaded", color = Color.White, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))
-        Text("Load the latest map from your robot.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Load the latest map from your robot.", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f))
         Spacer(Modifier.height(20.dp))
         Button(onClick = onLoadMap, enabled = !busy) {
             Icon(Icons.Default.Refresh, null)
@@ -1311,7 +1581,7 @@ private fun MapEmptyState(busy: Boolean, onLoadMap: () -> Unit, onRecover: () ->
         }
         Spacer(Modifier.height(4.dp))
         TextButton(onClick = onRecover, enabled = !busy) {
-            Text("Saved maps")
+            Text("Saved maps", color = Color.White)
         }
     }
 }
@@ -1440,34 +1710,42 @@ private fun StatusBar(
 }
 
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ControlBar(
-    status: VacuumStatus,
-    busy: Boolean,
-    selectedRoomCount: Int,
-    onClean: () -> Unit,
-    onCleanRooms: () -> Unit,
-    onClearSelection: () -> Unit,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onStop: () -> Unit,
-    onDock: () -> Unit,
-    onCleaningMode: () -> Unit,
-    onMore: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val isCleaning = status.state in CLEANING_STATES
-    val isPaused = status.state == VacuumStateCodes.PAUSED
-    val mopping = (status.waterBoxCustomMode ?: WaterBoxMode.OFF) != WaterBoxMode.OFF
+/** What the control band and the side rail do; one set, so the two cannot diverge. */
+private class ControlActions(
+    val onClean: () -> Unit,
+    val onCleanRooms: () -> Unit,
+    val onClearSelection: () -> Unit,
+    val onPause: () -> Unit,
+    val onResume: () -> Unit,
+    val onStop: () -> Unit,
+    val onDock: () -> Unit,
+    val onCleaningMode: () -> Unit,
+    val onMore: () -> Unit,
+)
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+private class PrimaryAction(val label: String, val icon: ImageVector, val run: () -> Unit)
+
+/** One prominent button per view: its label and target follow the robot's state. */
+private fun primaryAction(status: VacuumStatus, selectedRoomCount: Int, actions: ControlActions): PrimaryAction = when {
+    status.state in CLEANING_STATES -> PrimaryAction("Pause", Icons.Default.Pause, actions.onPause)
+    selectedRoomCount > 0 -> PrimaryAction("Clean rooms", Icons.Default.PlayArrow, actions.onCleanRooms)
+    status.state == VacuumStateCodes.PAUSED -> PrimaryAction("Resume", Icons.Default.PlayArrow, actions.onResume)
+    else -> PrimaryAction("Clean", Icons.Default.PlayArrow, actions.onClean)
+}
+
+/** The cleaning mode chip and, once rooms are tapped on the map, the selection that retargets Clean. */
+@Composable
+private fun ControlChips(status: VacuumStatus, selectedRoomCount: Int, actions: ControlActions, showModeChip: Boolean, modifier: Modifier = Modifier) {
+    if (!showModeChip && selectedRoomCount == 0) return
+    val mopping = (status.waterBoxCustomMode ?: WaterBoxMode.OFF) != WaterBoxMode.OFF
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showModeChip) {
             AssistChip(
-                onClick = onCleaningMode,
+                onClick = actions.onCleaningMode,
                 label = {
                     Text(
                         when {
@@ -1484,55 +1762,56 @@ private fun ControlBar(
                     Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                 },
             )
-            // Tapping rooms on the map used to have no visible consequence. The selection now
-            // surfaces here and retargets the primary action.
-            if (selectedRoomCount > 0) {
-                InputChip(
-                    selected = true,
-                    onClick = onClearSelection,
-                    label = {
-                        Text(if (selectedRoomCount == 1) "1 room" else "$selectedRoomCount rooms")
-                    },
-                    trailingIcon = {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Clear room selection",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                )
-            }
         }
+        // Tapping rooms on the map used to have no visible consequence. The selection now
+        // surfaces here and retargets the primary action.
+        if (selectedRoomCount > 0) {
+            InputChip(
+                selected = true,
+                onClick = actions.onClearSelection,
+                label = {
+                    Text(if (selectedRoomCount == 1) "1 room" else "$selectedRoomCount rooms")
+                },
+                trailingIcon = {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Clear room selection",
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlBar(
+    status: VacuumStatus,
+    busy: Boolean,
+    selectedRoomCount: Int,
+    actions: ControlActions,
+    modifier: Modifier = Modifier,
+    showModeChip: Boolean = true,
+    showMore: Boolean = true,
+) {
+    val isCleaning = status.state in CLEANING_STATES
+    val isPaused = status.state == VacuumStateCodes.PAUSED
+    val primary = primaryAction(status, selectedRoomCount, actions)
+
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ControlChips(status, selectedRoomCount, actions, showModeChip)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // One prominent button per view: its label and target follow the robot's state.
-            val primaryLabel = when {
-                isCleaning -> "Pause"
-                selectedRoomCount > 0 -> "Clean rooms"
-                isPaused -> "Resume"
-                else -> "Clean"
-            }
             Button(
-                onClick = {
-                    when {
-                        isCleaning -> onPause()
-                        selectedRoomCount > 0 -> onCleanRooms()
-                        isPaused -> onResume()
-                        else -> onClean()
-                    }
-                },
+                onClick = primary.run,
                 enabled = !busy,
                 modifier = Modifier.weight(1f).height(56.dp),
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
-                Icon(
-                    if (isCleaning) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                )
+                Icon(primary.icon, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    primaryLabel,
+                    primary.label,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1540,7 +1819,7 @@ private fun ControlBar(
             }
             if (isCleaning || isPaused || (status.inCleaning ?: 0) != 0) {
                 FilledTonalIconButton(
-                    onClick = onStop,
+                    onClick = actions.onStop,
                     enabled = !busy,
                     modifier = Modifier.size(56.dp),
                 ) {
@@ -1548,19 +1827,314 @@ private fun ControlBar(
                 }
             }
             FilledTonalIconButton(
-                onClick = onDock,
+                onClick = actions.onDock,
                 enabled = !busy,
                 modifier = Modifier.size(56.dp),
             ) {
                 Icon(Icons.Default.Home, contentDescription = "Return to dock", modifier = Modifier.size(24.dp))
             }
-            FilledTonalIconButton(onClick = onMore, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", modifier = Modifier.size(24.dp))
+            if (showMore) {
+                FilledTonalIconButton(onClick = actions.onMore, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", modifier = Modifier.size(24.dp))
+                }
             }
         }
     }
 }
 
+/**
+ * [ControlBar] as a side rail (iPhone Duo's outer display): back and settings at the top, then the cleaning
+ * mode, dock and more, and a tall Clean pill at the bottom under the thumb.
+ */
+@Composable
+private fun ColumnScope.ControlRail(
+    status: VacuumStatus,
+    busy: Boolean,
+    selectedRoomCount: Int,
+    actions: ControlActions,
+    onBack: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    // A job paused on the dock (recharging mid-clean) still has in_cleaning set and needs Stop too.
+    val active = status.state in CLEANING_STATES || status.state == VacuumStateCodes.PAUSED || (status.inCleaning ?: 0) != 0
+    val primary = primaryAction(status, selectedRoomCount, actions)
+    // Keep the primary action reachable even in a short landscape window.
+    Column(
+        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
+        }
+        IconButton(onClick = onSettings) {
+            Icon(Icons.Default.Settings, contentDescription = "Settings")
+        }
+        FilledTonalIconButton(onClick = actions.onCleaningMode, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Default.Tune, contentDescription = "Cleaning mode", modifier = Modifier.size(24.dp))
+        }
+        if (active) {
+            FilledTonalIconButton(onClick = actions.onStop, enabled = !busy, modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Default.Stop, contentDescription = "Stop cleaning", modifier = Modifier.size(24.dp))
+            }
+        }
+        FilledTonalIconButton(onClick = actions.onDock, enabled = !busy, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Default.Home, contentDescription = "Return to dock", modifier = Modifier.size(24.dp))
+        }
+        FilledTonalIconButton(onClick = actions.onMore, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", modifier = Modifier.size(24.dp))
+        }
+    }
+    Button(
+        onClick = primary.run,
+        enabled = !busy,
+        shape = CircleShape,
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+        modifier = Modifier.width(72.dp).heightIn(min = 80.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(primary.icon, contentDescription = null, modifier = Modifier.size(24.dp))
+            Text(primary.label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2)
+        }
+    }
+}
+
+/** The cleaning modes the two-pane overview offers as chips; [tab] is the Cleaning mode panel's tab. */
+private enum class ModeChip(val label: String, val tab: Int) {
+    VAC_MOP("Vac & Mop", 0),
+    VACUUM("Vacuum", 2),
+    MOP("Mop", 1),
+    VAC_THEN_MOP("Vac → Mop", 3),
+    SMART("SmartPlan", -1),
+}
+
+private fun modeChipsFor(smartPlan: Boolean, vacuumThenMop: Boolean): List<ModeChip> = buildList {
+    add(ModeChip.VAC_MOP)
+    add(ModeChip.VACUUM)
+    add(ModeChip.MOP)
+    if (vacuumThenMop) add(ModeChip.VAC_THEN_MOP)
+    if (smartPlan) add(ModeChip.SMART)
+}
+
+/** The chip for the robot's current mode; none for per-room settings, which have no chip. */
+internal fun selectedModeChipName(fanPower: Int?, waterMode: Int?, route: Int?, sequenceType: Int?): String? =
+    selectedModeChip(fanPower, waterMode, route, sequenceType)?.name
+
+private fun selectedModeChip(fanPower: Int?, waterMode: Int?, route: Int?, sequenceType: Int?): ModeChip? = when {
+    isSmartModeSet(fanPower, waterMode, route) -> ModeChip.SMART
+    isCustomizeModeSet(fanPower, waterMode, route) -> null
+    sequenceType == 1 -> ModeChip.VAC_THEN_MOP
+    (waterMode ?: WaterBoxMode.OFF) == WaterBoxMode.OFF -> ModeChip.VACUUM
+    fanPower == VacuumFanPower.OFF -> ModeChip.MOP
+    else -> ModeChip.VAC_MOP
+}
+
+/** The side pane's home on wide windows: status, cleaning mode and dock at a glance. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatusOverview(
+    status: VacuumStatus,
+    cleanProgress: CleanProgress,
+    lastCleanArea: Long?,
+    busy: Boolean,
+    onHistory: () -> Unit,
+    /** Null when settings is in the side rail instead. */
+    onSettings: (() -> Unit)?,
+    modeChips: List<ModeChip>,
+    selectedChip: ModeChip?,
+    onChip: (ModeChip) -> Unit,
+    onModeDetails: () -> Unit,
+    dockKnown: Boolean,
+    dock: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(Res.string.duo_status), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            if (onSettings != null) {
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = "Settings")
+                }
+            } else {
+                // Keeps the header as tall as with the gear.
+                Spacer(Modifier.size(48.dp))
+            }
+        }
+        StatusBar(status = status, cleanProgress = cleanProgress, lastCleanArea = lastCleanArea, onHistory = onHistory, modifier = Modifier.padding(top = 4.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(Res.string.duo_cleaning_mode),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onModeDetails) {
+                Icon(Icons.Default.Tune, contentDescription = stringResource(Res.string.duo_cleaning_mode_more))
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            modeChips.forEach { chip ->
+                FilterChip(selected = chip == selectedChip, onClick = { onChip(chip) }, enabled = !busy, label = { Text(chip.label) })
+            }
+        }
+        if (dockKnown) {
+            Text(
+                stringResource(Res.string.duo_dock),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+            dock()
+        }
+    }
+}
+
+/**
+ * The Rooms panel in the wide-window side pane: the picked rooms as an ordered list (drag the handle
+ * to reorder), the others as chips that add a room at the end, and Clean for the lot.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoomsPaneContent(
+    rooms: List<ParsedMapRoom>,
+    selectedRoomIds: List<Int>,
+    busy: Boolean,
+    summary: (Int) -> String,
+    onReorder: (List<Int>) -> Unit,
+    onRoomToggle: (Int) -> Unit,
+    onRoomSettings: () -> Unit,
+    onCleanRooms: () -> Unit,
+    onLoadMap: () -> Unit,
+    onDefaultOrder: () -> Unit,
+) {
+    val names = remember(rooms) { rooms.associate { it.id to it.name } }
+    val currentOrder by rememberUpdatedState(selectedRoomIds)
+    var draggingId by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    var rowHeight by remember { mutableFloatStateOf(1f) }
+    fun move(roomId: Int, by: Int) {
+        val order = currentOrder.toMutableList()
+        val from = order.indexOf(roomId)
+        val to = from + by
+        if (from < 0 || to !in order.indices) return
+        order.add(to, order.removeAt(from))
+        onReorder(order)
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState(), enabled = draggingId == null),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (rooms.isEmpty()) {
+                Text("Load the map first to discover your rooms.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = onLoadMap, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Load map")
+                }
+                return@Column
+            }
+            Text(
+                if (selectedRoomIds.isEmpty()) stringResource(Res.string.duo_rooms_hint_none)
+                else stringResource(Res.string.duo_rooms_hint, selectedRoomIds.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                selectedRoomIds.forEachIndexed { index, roomId ->
+                    key(roomId) {
+                        val name = names[roomId] ?: "Room $roomId"
+                        val dragging = draggingId == roomId
+                        val moveUp = stringResource(Res.string.duo_move_up)
+                        val moveDown = stringResource(Res.string.duo_move_down)
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shadowElevation = if (dragging) 6.dp else 0.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { rowHeight = it.size.height.toFloat() }
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer { translationY = if (dragging) dragOffset else 0f }
+                                .semantics {
+                                    customActions = listOf(
+                                        CustomAccessibilityAction(moveUp) { move(roomId, -1); true },
+                                        CustomAccessibilityAction(moveDown) { move(roomId, 1); true },
+                                    )
+                                },
+                        ) {
+                            Row(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.DragIndicator,
+                                    contentDescription = stringResource(Res.string.duo_reorder, name),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .padding(8.dp)
+                                        .pointerInput(roomId) {
+                                            detectDragGestures(
+                                                onDragStart = { draggingId = roomId; dragOffset = 0f },
+                                                onDragEnd = { draggingId = null; dragOffset = 0f },
+                                                onDragCancel = { draggingId = null; dragOffset = 0f },
+                                            ) { change, amount ->
+                                                change.consume()
+                                                dragOffset += amount.y
+                                                // A row and its gap past the middle of the next one: swap with it.
+                                                val step = rowHeight + 8.dp.toPx()
+                                                if (dragOffset > step / 2 && currentOrder.last() != roomId) {
+                                                    move(roomId, 1); dragOffset -= step
+                                                } else if (dragOffset < -step / 2 && currentOrder.first() != roomId) {
+                                                    move(roomId, -1); dragOffset += step
+                                                }
+                                            }
+                                        },
+                                )
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("${index + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+                                    }
+                                }
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(summary(roomId), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = onRoomSettings, enabled = !busy) {
+                                    Icon(Icons.Default.Tune, contentDescription = stringResource(Res.string.duo_room_settings, name))
+                                }
+                                IconButton(onClick = { onRoomToggle(roomId) }, enabled = !busy) {
+                                    Icon(Icons.Default.Close, contentDescription = "Remove $name")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val others = rooms.filter { it.id !in selectedRoomIds }
+            if (others.isNotEmpty()) {
+                Text(stringResource(Res.string.duo_other_rooms), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    others.forEach { room ->
+                        FilterChip(selected = false, onClick = { onRoomToggle(room.id) }, enabled = !busy, label = { Text(room.name) })
+                    }
+                }
+            }
+            TextButton(onClick = onDefaultOrder, enabled = !busy) {
+                Text("Default cleaning order")
+            }
+        }
+        Button(
+            onClick = onCleanRooms,
+            enabled = !busy && selectedRoomIds.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp).height(56.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            Icon(Icons.Default.PlayArrow, null)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (selectedRoomIds.size == 1) stringResource(Res.string.duo_clean_one_room)
+                else stringResource(Res.string.duo_clean_rooms, selectedRoomIds.size),
+            )
+        }
+    }
+}
 
 private enum class MoreAction { ROOMS, ZONES, PIN_GO, REMOTE, SCHEDULE, CAMERA, DOCK, HISTORY, MAPS, EDIT_MAP, ROUTINES, FIND_PET }
 
@@ -1576,7 +2150,7 @@ private fun MoreActionsSheetContent(cameraAvailable: Boolean, showFindPet: Boole
             .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
+        if (!LocalWindowLayout.current.twoPane) Text(
             "More actions",
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
@@ -2232,7 +2806,7 @@ private fun RadioPickerDialog(title: String, options: List<String>, selected: In
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2618,7 +3192,7 @@ private fun RenameMapDialog(floor: FloorMap, onConfirm: (String) -> Unit, onDism
                 Text("Rename")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2673,7 +3247,7 @@ private fun KeepMapDialog(
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Keep this map") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2815,7 +3389,7 @@ private fun BackupMapDialog(floor: FloorMap, picture: ParsedMap?, onConfirm: () 
             }
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Back up") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2841,7 +3415,7 @@ private fun RestoreBackupDialog(floor: FloorMap, picture: ParsedMap?, onConfirm:
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Restore") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 
@@ -2877,7 +3451,7 @@ private fun DeleteMapDialog(floor: FloorMap, onConfirm: () -> Unit, onDismiss: (
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Delete map") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }, modifier = Modifier.awayFromFold()
     )
 }
 

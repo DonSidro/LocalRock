@@ -22,6 +22,8 @@ import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
+import com.kodraliu.localrock.ui.adaptive.AppTopBar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,7 +64,6 @@ import androidx.compose.material3.Text
 import com.kodraliu.localrock.ui.rememberUse24HourClock
 import com.kodraliu.localrock.ui.adaptive.CenteredContent
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -153,7 +154,7 @@ fun ScheduleScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = { Text("Schedules") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
@@ -385,7 +386,7 @@ private fun TimerDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(topBar = {
-            TopAppBar(title = { Text(if (initial == null) "New schedule" else "Scheduling") }, navigationIcon = {
+            AppTopBar(title = { Text(if (initial == null) "New schedule" else "Scheduling") }, navigationIcon = {
                 IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Cancel editing") }
             }, actions = {
                 if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete schedule") }
@@ -459,7 +460,7 @@ private fun TimerDialog(
         when (sheet) {
             "time" -> {
                 val time = rememberTimePickerState(hour, minute, is24Hour = rememberUse24HourClock())
-                AlertDialog(onDismissRequest = { sheet = null }, title = { Text("Start time") }, text = { TimeInput(time) },
+                AlertDialog(modifier = Modifier.awayFromFold(), onDismissRequest = { sheet = null }, title = { Text("Start time") }, text = { TimeInput(time) },
                     confirmButton = { TextButton(onClick = { hour = time.hour; minute = time.minute; sheet = null }) { Text("Done") } },
                     dismissButton = { TextButton(onClick = { sheet = null }) { Text("Cancel") } })
             }
