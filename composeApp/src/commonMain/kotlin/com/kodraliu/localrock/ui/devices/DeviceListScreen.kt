@@ -2,6 +2,8 @@ package com.kodraliu.localrock.ui.devices
 
 import com.kodraliu.localrock.ui.exceptBottom
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,6 +137,7 @@ fun DeviceListScreen(
 
                 devices.isEmpty() -> {
                     EmptyState(
+                        modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
                         error = error,
                         canPair = vacuumPairingSupported,
                         onAddVacuum = onAddVacuum,
@@ -198,12 +201,16 @@ fun DeviceListScreen(
 /** One empty screen that also carries the error case, so the list is never blank without a reason. */
 @Composable
 private fun EmptyState(
+    modifier: Modifier,
     error: String?,
     canPair: Boolean,
     onAddVacuum: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+    Box(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -220,24 +227,24 @@ private fun EmptyState(
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                error ?: "Add your first vacuum, or pull down to check the server again.",
+                error ?: if (canPair) "Add your first vacuum or refresh the list."
+                else "Pair a vacuum with your server, then refresh the list.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
-            if (error != null) {
-                Button(onClick = onRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Try again")
-                }
-            } else if (canPair) {
+            if (error == null && canPair) {
                 Button(onClick = onAddVacuum) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Add vacuum")
                 }
+            }
+            TextButton(onClick = onRetry) {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (error == null) "Refresh" else "Try again")
             }
         }
     }
@@ -357,8 +364,8 @@ private fun DeviceCard(
                     Surface(shape = CircleShape, color = statusColor, modifier = Modifier.size(7.dp)) {}
                     Text(
                         statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusColor,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (notPaired || unpaired) statusColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (problem != null) {

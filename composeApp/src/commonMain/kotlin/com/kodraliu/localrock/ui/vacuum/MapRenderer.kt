@@ -114,22 +114,35 @@ fun rememberMapBitmap(map: ParsedMap, drawRestrictions: Boolean = true, floorPla
  */
 internal fun supersampleFor(map: ParsedMap): Int = (2400 / maxOf(map.width, map.height, 1)).coerceIn(1, 3)
 
-/**
- * The map as (floor, overlay) at [scale] times the grid. The floor is the rooms and walls; the
- * overlay is the robot's path, zones and markers, drawn over a selected room's tint rather than
- * under it.
- */
+/** Static layers only. The live route and markers are vectors drawn above them. */
 @Composable
-fun rememberMapLayers(map: ParsedMap, scale: Int): Pair<ImageBitmap, ImageBitmap> {
+internal fun rememberMapLayers(
+    map: ParsedMap,
+    scale: Int,
+    floorKey: List<Any?>,
+    shapes: List<FloorPlanShape>,
+): Pair<ImageBitmap, ImageBitmap?> {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val palette = if (dark) DarkPalette else LightPalette
-    // A live update replaces the map object every few seconds. The floor and the zones only depend on the
-    // grid, rooms and restrictions, so neither is redrawn for a robot that has merely moved; the route and
-    // the markers are drawn as vectors on top.
-    val floorKey = remember(map) { map.floorKey() }
-    val floor = remember(floorKey, dark, scale) { renderLayer(map, palette, scale, overlay = false) }
-    val overlay = remember(map.restrictionsKey(), dark, scale) { renderLayer(map, palette, scale, overlay = true) }
+    val floor = remember(floorKey, dark, scale) {
+        renderLayer(map, scale) { canvas ->
+            drawFloor(canvas, map, palette, shapes, strokes = false)
+            drawMapFurniture(canvas, map, true)
+        }
+    }
+    val restrictions = remember(map) { map.restrictionsKey() }
+    val overlay = remember(restrictions, scale) {
+        if (restrictions == null) null else renderLayer(map, scale) { canvas ->
+            drawOverlays(canvas, map, palette, drawRestrictions = true, includeRoute = false)
+        }
+    }
     return floor to overlay
+}
+
+// Parsed maps are immutable snapshots. Compare bytes directly so a hash collision cannot hide a map edit.
+private class LayerBytes(private val bytes: ByteArray) {
+    override fun equals(other: Any?) = other is LayerBytes && bytes.contentEquals(other.bytes)
+    override fun hashCode() = bytes.contentHashCode()
 }
 
 /**
@@ -139,14 +152,17 @@ fun rememberMapLayers(map: ParsedMap, scale: Int): Pair<ImageBitmap, ImageBitmap
 internal fun ParsedMap.floorKey(): List<Any?> = listOf(
     furnitureBlocks,
     width, height, resolution, pixelOffsetLeft, pixelOffsetTop, format,
-    grid.contentHashCode(), originalGrid?.contentHashCode(), carpetMask?.contentHashCode(), rooms,
+    LayerBytes(grid), originalGrid?.let(::LayerBytes), carpetMask?.let(::LayerBytes), rooms,
     segmentMaterials, segmentMaterialDirections, zoneLines, eraserZones,
 )
 
 /** What the zones and virtual walls are drawn from. */
-internal fun ParsedMap.restrictionsKey(): List<Any?> = listOf(
-    width, height, pixelOffsetLeft, pixelOffsetTop, carpetAreas, thresholds, noMopZones, noGoZones, virtualWalls,
-)
+internal fun ParsedMap.restrictionsKey(): List<Any?>? {
+    if (carpetAreas.isEmpty() && thresholds.isEmpty() && noMopZones.isEmpty() &&
+        noGoZones.isEmpty() && virtualWalls.isEmpty()
+    ) return null
+    return listOf(width, height, pixelOffsetLeft, pixelOffsetTop, carpetAreas, thresholds, noMopZones, noGoZones, virtualWalls)
+}
 
 /**
  * The map's wall cells alone, on a transparent bitmap at [scale] times the grid, as (side, top). The
@@ -155,11 +171,10 @@ internal fun ParsedMap.restrictionsKey(): List<Any?> = listOf(
  * geometry to rebuild.
  */
 @Composable
-fun rememberWallBitmaps(map: ParsedMap, scale: Int, enabled: Boolean): Pair<ImageBitmap, ImageBitmap>? {
+internal fun rememberWallBitmaps(map: ParsedMap, scale: Int, floorKey: List<Any?>, enabled: Boolean): Pair<ImageBitmap, ImageBitmap>? {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     // Only the 3D view draws the walls, so the flat map does not pay for two more full-size bitmaps.
     if (!enabled) return null
-    val floorKey = remember(map) { map.floorKey() }
     return remember(floorKey, dark, scale) {
         val wall = (if (dark) DarkPalette else LightPalette).wall
         renderWalls(map, lerp(wall, Color.White, 0.10f), scale) to renderWalls(map, lerp(wall, Color.White, 0.30f), scale)
@@ -208,9 +223,8 @@ private fun hsv(hue: Float, saturation: Float, value: Float): Color {
  * covers exactly the cells a tap on that room would pick.
  */
 @Composable
-fun rememberSelectionBitmap(map: ParsedMap, selectedRoomIds: List<Int>, scale: Int): ImageBitmap? {
+internal fun rememberSelectionBitmap(map: ParsedMap, selectedRoomIds: List<Int>, scale: Int, floorKey: List<Any?>): ImageBitmap? {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val floorKey = remember(map) { map.floorKey() }
     return remember(floorKey, selectedRoomIds, dark, scale) {
         if (selectedRoomIds.isEmpty()) {
             null
@@ -308,26 +322,17 @@ fun ParsedMap.contentBoundsNorm(floorPlan: Boolean = true): MapContentBounds {
 private fun renderMap(map: ParsedMap, palette: MapPalette, drawRestrictions: Boolean, floorPlan: Boolean, drawFurniture: Boolean): ImageBitmap {
     val bitmap = ImageBitmap(map.width, map.height)
     val canvas = Canvas(bitmap)
-    drawFloor(canvas, map, palette, floorPlan)
+    drawFloor(canvas, map, palette, map.floorPlanShapes(floorPlan))
     if (drawFurniture) drawMapFurniture(canvas, map, true)
     drawOverlays(canvas, map, palette, drawRestrictions)
     return bitmap
 }
 
-/**
- * One of the map's two layers, drawn [scale] times larger than the grid. The detail screen draws
- * the floor, then a selected room's tint, then this overlay (path, zones, markers), so a lit-up
- * room never hides the path across it. Drawn larger, a thin path or a marker's edge stays crisp
- * when zoomed in instead of being one blurred grid cell.
- */
-private fun renderLayer(map: ParsedMap, palette: MapPalette, scale: Int, overlay: Boolean): ImageBitmap {
+private inline fun renderLayer(map: ParsedMap, scale: Int, draw: (Canvas) -> Unit): ImageBitmap {
     val bitmap = ImageBitmap(map.width * scale, map.height * scale)
     val canvas = Canvas(bitmap)
     canvas.scale(scale.toFloat(), scale.toFloat())
-    if (overlay) drawOverlays(canvas, map, palette, drawRestrictions = true, includeRoute = false) else {
-        drawFloor(canvas, map, palette, strokes = false)
-        drawMapFurniture(canvas, map, true)
-    }
+    draw(canvas)
     return bitmap
 }
 
@@ -341,7 +346,7 @@ internal fun ParsedMap.floorPlanShapes(floorPlan: Boolean = true): List<FloorPla
     return if (floorPlanFitsGrid(shapes, grid, width, height)) shapes else emptyList()
 }
 
-private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, floorPlan: Boolean = true, strokes: Boolean = true) {
+private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, shapes: List<FloorPlanShape>, strokes: Boolean = true) {
     // The cells are masked by a rounded outline of the plan, so its edges are smooth rather than
     // stair steps. The mask is a path drawn over them, which anti-aliases where a clip would not.
     canvas.saveLayer(Rect(0f, 0f, map.width.toFloat(), map.height.toFloat()), Paint())
@@ -356,7 +361,6 @@ private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, floor
     val carpet = map.carpetMask
     // Rooms that have a floor-plan polygon are painted from it; the others, and every map without block 55, from the cells.
     val erased = map.erasedCells
-    val shapes = map.floorPlanShapes(floorPlan)
     val zoned = shapes.mapTo(HashSet()) { it.segment }
     for (shape in shapes) {
         val room = shape.segment

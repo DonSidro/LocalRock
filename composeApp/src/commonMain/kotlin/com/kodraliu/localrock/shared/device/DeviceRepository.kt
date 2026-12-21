@@ -92,11 +92,7 @@ class DeviceRepository(
 
     suspend fun refresh() {
         if (isDemo()) {
-            val home = DemoData.home
-            _home.value = home
-            _devicesFlow.value = home.devices.sortedForList()
-            val productsByDeviceId = home.products.associateBy { it.id }
-            _products.value = home.devices.associate { it.duid to productsByDeviceId[it.productId]!! }
+            publishHome(DemoData.home)
             return
         }
         val token = authRepository.token() ?: error("Not logged in")
@@ -107,11 +103,14 @@ class DeviceRepository(
         val detail = deviceApi.getHomeDetail(token)
         val homeId = detail.resolvedHomeId ?: error("Server did not return a home id")
         val home = deviceApi.getHome(homeId)
-        _home.value = home
-        _devicesFlow.value = home.devices.sortedForList()
-        val productsByDeviceId = home.products.associateBy { it.id }
-        _products.value = home.devices.associate { it.duid to productsByDeviceId[it.productId]!! }
+        publishHome(home)
         neverHeard.refresh(home.devices)
+    }
+
+    private fun publishHome(home: Home) {
+        _home.value = home
+        _products.value = home.productsByDevice()
+        _devicesFlow.value = home.devices.sortedForList()
     }
 
     /** Create (or look up by name) a cloud room in the current home. */
@@ -154,5 +153,16 @@ class DeviceRepository(
             return FirmwareUpdateInfo(currentVersion = fv, version = fv, updatable = false)
         }
         return deviceApi.checkFirmwareUpdate(duid)
+    }
+}
+
+/** A server can list a robot before its product has been populated. Keep that robot usable. */
+internal fun Home.productsByDevice(): Map<String, Product> {
+    val byId = products.associateBy { it.id }
+    return buildMap {
+        for (device in devices) {
+            val product = byId[device.productId] ?: continue
+            put(device.duid, product)
+        }
     }
 }

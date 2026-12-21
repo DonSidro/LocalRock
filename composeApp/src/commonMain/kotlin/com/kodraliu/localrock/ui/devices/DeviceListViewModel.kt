@@ -3,6 +3,7 @@ package com.kodraliu.localrock.ui.devices
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kodraliu.localrock.shared.AppContainer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,13 +28,15 @@ class DeviceListViewModel(
     init { refresh() }
 
     fun refresh() {
+        if (!_refreshing.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _refreshing.value = true
             _error.value = null
             try {
                 container.deviceRepository.refresh()
                 container.deviceRepository.probeReachability()
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _error.value = e.message ?: "Failed to load devices"
             } finally {
                 _refreshing.value = false
