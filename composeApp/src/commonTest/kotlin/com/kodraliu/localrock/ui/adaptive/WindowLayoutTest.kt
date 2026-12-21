@@ -38,8 +38,8 @@ class WindowLayoutTest {
     }
 
     @Test
-    fun only_a_reported_hinge_requests_equal_panes() {
-        assertFalse(iosWindowLayout(true, true, 669f, 951f, null).halfSplit) // Duo inner, no hinge reported
+    fun duo_inner_display_uses_equal_panes_even_without_a_hinge() {
+        assertTrue(iosWindowLayout(true, true, 669f, 951f, null).halfSplit) // Duo inner, no hinge reported
         assertTrue(iosWindowLayout(true, true, 951f, 669f, flatHinge).halfSplit) // flat, hinge reported
         assertFalse(iosWindowLayout(true, true, 744f, 1133f, null).halfSplit) // iPad mini
         assertFalse(iosWindowLayout(true, true, 1194f, 834f, null).halfSplit) // iPad 11"

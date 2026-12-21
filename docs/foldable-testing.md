@@ -13,15 +13,17 @@ panel routing, viewport identity and map cache invalidation.
 ## Folded map and navigation regression checks
 
 The desktop RailLayoutTest renders a 466 × 678 window with a simulated camera, an 84-point
-trailing rail, a warning and an 80-point status band. It taps Dismiss and measures the
-compact map container against the rail and band. It uses placeholders for map pixels
+trailing rail, five long warnings, a 64-point title and an 80-point status band. It taps
+Dismiss and verifies that the map stays in place against the rail and band. It uses placeholders for map pixels
 and controls. It does not run UIKit.
 
 In Xcode, repeat with the rail on both sides. Check a warning and an error together,
 dismiss each, and confirm the map reaches the rail and status card. A floor plan should
-retain its aspect ratio. Check that the device name appears on the card. Open More
+retain its aspect ratio. Check the device name above the map. After six seconds, tap the compact alert indicator to see all messages. Open More
 on the inner screen, then use Back once to return to the overview and again to return
-to the device list. Repeat in tabletop pose and with the system back gesture.
+to the device list. Repeat with the system back gesture.
+In tabletop pose, check the camera/map selector, the single Back button and the remote
+pad below the hinge. Verify Stop cancels a pending move and that the next tap can start a new session.
 
 ## Android demo smoke test
 

@@ -6,6 +6,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
+import com.kodraliu.localrock.ui.adaptive.awayFromFold
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -63,43 +74,87 @@ private fun visualsFor(severity: MessageSeverity): SeverityVisuals {
 }
 
 
+/** One floating row, regardless of how many robots need attention. */
 @Composable
-fun MessageBannerArea(
+fun BoxScope.MessageBannerArea(
     center: MessageCenter,
     modifier: Modifier = Modifier,
-    /** Called with [com.kodraliu.localrock.shared.messages.AppBanner.openDuid] when such a banner is tapped. */
     onOpenDevice: (String) -> Unit = {},
 ) {
     val banners by center.banners.collectAsState()
-    Column(modifier.fillMaxWidth()) {
-        banners.forEachIndexed { index, banner ->
-            val v = visualsFor(banner.severity)
-            val open = banner.openDuid
-            Surface(color = v.container, contentColor = v.content, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .then(if (index == 0) Modifier.windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
-                                .union(WindowInsets(top = LocalBannerTop.current.dp))
-                        ) else Modifier)
-                        .then(if (open != null) Modifier.clickable { onOpenDevice(open) } else Modifier)
-                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(v.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(banner.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    if (banner.dismissible) {
-                        IconButton(onClick = { center.dismissBanner(banner.key) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(20.dp))
-                        }
-                    }
+    val alerts = remember(banners) {
+        banners.sortedByDescending { it.severity == MessageSeverity.ERROR }
+            .distinctBy { it.text }
+    }
+    val first = alerts.firstOrNull() ?: return
+    var details by remember { mutableStateOf(false) }
+    val visuals = visualsFor(first.severity)
+    val rail = LocalWindowLayout.current.sideBars
+    var compact by remember(first.key, first.text, alerts.size) { mutableStateOf(false) }
+    LaunchedEffect(first.key, first.text, alerts.size) {
+        delay(6000)
+        compact = true
+    }
+    fun dismiss(text: String) {
+        banners.filter { it.dismissible && it.text == text }.forEach { center.dismissBanner(it.key) }
+    }
+
+    Surface(
+        modifier = modifier.align(if (rail && compact) Alignment.TopEnd else Alignment.TopCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                .union(WindowInsets(top = LocalBannerTop.current.dp)))
+            .padding(horizontal = if (rail) 12.dp else 56.dp, vertical = 8.dp)
+            .widthIn(max = if (compact) { if (alerts.size > 1) 88.dp else 48.dp } else 360.dp)
+            .fillMaxWidth().height(48.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 4.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).height(48.dp).clickable(onClickLabel = "Show alerts") { details = true }
+                    .padding(start = if (compact) 0.dp else 14.dp, end = if (compact) 0.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(visuals.icon, if (compact) first.text else first.severity.name.lowercase(), Modifier.size(18.dp))
+                if (!compact) Text(first.text, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelLarge)
+                if (alerts.size > 1) Text("+${alerts.size - 1}", style = MaterialTheme.typography.labelMedium)
+            }
+            if (first.dismissible && !compact) {
+                IconButton(onClick = { dismiss(first.text) }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Close, "Dismiss", Modifier.size(20.dp))
                 }
             }
         }
     }
+
+    if (details) AlertDialog(
+        modifier = Modifier.awayFromFold(),
+        onDismissRequest = { details = false },
+        title = { Text("Alerts") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                alerts.forEach { alert ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(alert.text)
+                            alert.openDuid?.let { id ->
+                                TextButton(onClick = { details = false; onOpenDevice(id) }) { Text("Open robot") }
+                            }
+                        }
+                        if (alert.dismissible) IconButton(onClick = { dismiss(alert.text) }) {
+                            Icon(Icons.Default.Close, "Dismiss")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { details = false }) { Text("Done") } },
+    )
 }
 
 

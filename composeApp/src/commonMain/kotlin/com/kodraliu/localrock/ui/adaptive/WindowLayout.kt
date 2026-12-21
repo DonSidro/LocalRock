@@ -15,13 +15,13 @@ enum class LayoutMode {
     CompactShort,
     /** Room for two panes side by side. */
     TwoPane,
-    /** Bent along a horizontal fold (laptop pose): watch on top, controls below. */
+    /** Two-pane-sized and bent along a horizontal fold (laptop pose): watch on top, controls below. */
     Tabletop,
 }
 
 /**
- * Where a hinge is, in dp from the window's top-left. [folded] is true for a separating hinge or an active division.
- * A flat device may still report its hinge, so panes can meet there.
+ * Where a hinge is, in dp from the window's top-left. [folded] is true while the device is partly
+ * folded; a flat device may still report its hinge, so panes can meet there.
  */
 data class FoldBounds(val left: Float, val top: Float, val right: Float, val bottom: Float, val folded: Boolean) {
     val isHorizontal: Boolean get() = right - left > bottom - top
@@ -35,7 +35,6 @@ data class WindowLayout(
     val mode: LayoutMode,
     val foldBoundsDp: FoldBounds? = null,
     val halfSplit: Boolean = false,
-    val verticalBar: Boolean? = null,
 ) {
     val twoPane: Boolean get() = mode == LayoutMode.TwoPane || mode == LayoutMode.Tabletop
 
@@ -43,8 +42,7 @@ data class WindowLayout(
      * Toolbars go in a vertical rail at the side, so content keeps the height: on short windows, and
      * on a foldable's inner display (split at the hinge), as on its outer one. iPads and tablets keep top bars.
      */
-    val sideBars: Boolean get() = mode != LayoutMode.Tabletop &&
-        (verticalBar ?: (mode == LayoutMode.CompactShort || (mode == LayoutMode.TwoPane && halfSplit)))
+    val sideBars: Boolean get() = mode == LayoutMode.CompactShort || (mode == LayoutMode.TwoPane && halfSplit)
 }
 
 private const val TWO_PANE_MIN_WIDTH_DP = 600f
@@ -54,13 +52,18 @@ private const val TWO_PANE_MIN_HEIGHT_DP = 500f
 // upright phones 1.78 and more.
 private const val SHORT_MAX_ASPECT = 1.6f
 
+// A two-pane window whose short side is under this is Duo-sized (inner display 669 dp; iPad mini 744 dp).
+private const val HALF_SPLIT_MAX_SHORT_SIDE_DP = 720f
+
 /** The dp fallback used where size classes are not available (Android). */
 fun windowLayoutFor(widthDp: Float, heightDp: Float, fold: FoldBounds? = null): WindowLayout =
     layoutFor(widthDp >= TWO_PANE_MIN_WIDTH_DP && heightDp >= TWO_PANE_MIN_HEIGHT_DP, widthDp, heightDp, fold)
 
 /** iOS follows Apple's size classes: regular both ways is two panes. */
 fun iosWindowLayout(regularWidth: Boolean, regularHeight: Boolean, widthDp: Float, heightDp: Float, fold: FoldBounds?): WindowLayout {
-    return layoutFor(regularWidth && regularHeight, widthDp, heightDp, fold)
+    val layout = layoutFor(regularWidth && regularHeight, widthDp, heightDp, fold)
+    val duoSized = minOf(widthDp, heightDp) < HALF_SPLIT_MAX_SHORT_SIDE_DP
+    return if (layout.mode == LayoutMode.TwoPane && duoSized) layout.copy(halfSplit = true) else layout
 }
 
 private fun layoutFor(twoPaneSized: Boolean, widthDp: Float, heightDp: Float, reported: FoldBounds?): WindowLayout {

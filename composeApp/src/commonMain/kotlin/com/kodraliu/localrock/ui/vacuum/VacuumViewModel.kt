@@ -391,12 +391,16 @@ class VacuumViewModel(
         }
 
         viewModelScope.launch {
+            var lastError = 0
             status.collect { s ->
                 if ((s.state != null || s.battery != null) && !repository.unresponsive.value) {
                     _lastKnown.value = null
                     _lastKnownMap.value = null
                 }
                 val code = s.errorCode ?: 0
+                // A battery or progress update must not reopen an alert the user dismissed.
+                if (code == lastError) return@collect
+                lastError = code
                 if (code != 0) {
                     container.messages.showBanner(
                         key = errorBannerKey,

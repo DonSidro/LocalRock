@@ -27,5 +27,12 @@
     <string name="duo_move_down">Move down</string>
     <string name="duo_clean_one_room">Clean 1 room</string>
     <string name="duo_clean_rooms">Clean %1$d rooms</string>
+    <string name="duo_live">Live · %1$s</string>
+    <string name="duo_camera">Camera</string>
+    <string name="duo_map">Map</string>
+    <string name="duo_remote_hint">Remote control · drive with the pad, or use Pin &amp; Go to send the robot to a spot on the map</string>
+    <string name="duo_pin_go">Pin &amp; Go</string>
+    <string name="duo_back_to_dock">Back to dock</string>
+    <string name="duo_battery">Battery %1$d%%</string>
     <string name="duo_map_tools">Map tools</string>
 </resources>

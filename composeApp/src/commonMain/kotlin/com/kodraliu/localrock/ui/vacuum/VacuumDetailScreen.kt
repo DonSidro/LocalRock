@@ -110,7 +110,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -233,6 +232,23 @@ import com.kodraliu.localrock.resources.duo_move_up
 import com.kodraliu.localrock.resources.duo_move_down
 import com.kodraliu.localrock.resources.duo_clean_one_room
 import com.kodraliu.localrock.resources.duo_clean_rooms
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import com.kodraliu.localrock.ui.adaptive.WindowLayout
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SegmentedButtonDefaults
+import com.kodraliu.localrock.resources.duo_live
+import com.kodraliu.localrock.resources.duo_camera
+import com.kodraliu.localrock.resources.duo_map
+import com.kodraliu.localrock.resources.duo_remote_hint
+import com.kodraliu.localrock.resources.duo_pin_go
+import com.kodraliu.localrock.resources.duo_back_to_dock
+import com.kodraliu.localrock.resources.duo_battery
 import com.kodraliu.localrock.resources.duo_map_tools
 import kotlinx.coroutines.delay
 
@@ -322,9 +338,7 @@ fun VacuumDetailScreen(
     // Short windows (iPhone Duo's outer display, phones in landscape) put the controls in a side rail.
     val sideBars = layout.sideBars
     val tabletop = layout.mode == LayoutMode.Tabletop
-    val backClosesPanel = twoPane && sidePaneShowsPanel(panel)
-    val navigateBack: () -> Unit = { if (backClosesPanel) panel = null else onBack() }
-    BackHandler(enabled = backClosesPanel, onBack = navigateBack)
+    BackHandler(enabled = twoPane && !tabletop && sidePaneShowsPanel(panel)) { panel = null }
     val routines by viewModel.routines.collectAsState()
     var recoverLoading by remember { mutableStateOf(false) }
     var recoverTick by remember { mutableIntStateOf(0) }
@@ -710,9 +724,7 @@ fun VacuumDetailScreen(
                 cleanProgress = cleanProgress,
                 lastCleanArea = lastCleanArea,
                 onHistory = onHistory,
-                deviceName = if (sideBars) viewModel.deviceName else null,
-                modifier = if (sideBars) Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    else Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (sideBars) 16.dp else 10.dp),
             )
             if (!sideBars) {
                 ControlBar(
@@ -781,8 +793,8 @@ fun VacuumDetailScreen(
                 }
             },
             navigationIcon = {
-                IconButton(onClick = navigateBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (backClosesPanel) "Back to overview" else "Go back")
+                if (!twoPane || panel == null) IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
                 }
             },
             actions = {
@@ -793,7 +805,7 @@ fun VacuumDetailScreen(
                 }
                 // Two panes with top bars: the overview's header has the gear. With a side rail
                 // (foldable, unfolded) settings and the ⋯ menu go in the rail with Back.
-                if (!twoPane || sideBars || tabletop) {
+                if (!twoPane || sideBars) {
                     IconButton(onClick = onSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
@@ -809,37 +821,67 @@ fun VacuumDetailScreen(
         )
     }
 
+    // Remote control in laptop pose starts with the first move, not with the fold, so folding the
+    // phone never takes the robot out of whatever it is doing.
+    val remoteScope = rememberCoroutineScope()
+    var remoteStarted by remember { mutableStateOf(false) }
+    var pendingMove by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun endRemote() {
+        pendingMove?.cancel()
+        pendingMove = null
+        if (remoteStarted) {
+            remoteStarted = false
+            viewModel.run { it.stopRemoteControl() }
+        }
+    }
+    val onRemoteMove: (Double, Double) -> Unit = { velocity, omega ->
+        // Never queue a second drive command behind a slow start, or move after Stop.
+        if (!busy && pendingMove?.isActive != true) {
+            pendingMove = remoteScope.launch {
+                try {
+                    if (!remoteStarted) {
+                        remoteStarted = true
+                        viewModel.repository.startRemoteControl()
+                    }
+                    coroutineContext.ensureActive()
+                    viewModel.repository.moveRemote(velocity, omega, 1500)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    endRemote()
+                }
+            }
+        }
+    }
+    if (tabletop) {
+        DisposableEffect(viewModel) { onDispose { endRemote() } }
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { endRemote() }
+    }
+
     Scaffold(
         topBar = { if (!twoPane) TopBar(sideBars) },
         // Two panes and laptop pose place their own bars, so each pane takes its own insets.
         contentWindowInsets = if (twoPane) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
     ) { paddingValues ->
         when {
-            // Folding must never start a camera or motion session. Keep the current panel
-            // and selected rooms available below the map.
-            tabletop -> SplitAtFold(
-                modifier = Modifier.fillMaxSize(),
-                top = {
-                    Column(Modifier.fillMaxSize().background(MAP_HERO_BACKGROUND)) {
-                        TopBar(true)
-                        MapHero(Modifier.weight(1f).fillMaxWidth(), true)
+            tabletop -> TabletopLayout(
+                title = viewModel.modelDisplayName ?: viewModel.deviceName,
+                battery = status.battery,
+                busy = busy,
+                cameraAvailable = cameraAvailable,
+                camera = { onClose ->
+                    // The camera screen lays out for the top half alone, without the fold below it.
+                    CompositionLocalProvider(LocalWindowLayout provides WindowLayout(LayoutMode.Compact)) {
+                        CameraLiveViewScreen(viewModel = viewModel, onBack = onClose, embedded = true)
                     }
                 },
-                bottom = {
-                    Column(
-                        Modifier.fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
-                    ) {
-                        val current = panel
-                        if (current == null) {
-                            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { ControlBand() }
-                        } else {
-                            Text(current.title(), style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                            PanelBody(current)
-                        }
-                    }
-                },
+                map = { modifier -> MapHero(modifier, false) },
+                thumbnail = { modifier -> parsedMap?.let { SavedMapImage(it, modifier, rotationDegrees = mapRotation) } },
+                onBack = onBack,
+                onMove = onRemoteMove,
+                onStop = { endRemote() },
+                onPinGo = { endRemote(); onPinGo() },
+                onDock = { endRemote(); controls.onDock() },
             )
 
             twoPane -> {
@@ -869,8 +911,15 @@ fun VacuumDetailScreen(
                         Column(Modifier.weight(1f).fillMaxWidth()) {
                             val headed = panel.takeIf { sidePaneShowsPanel(it) }
                             if (headed != null) {
-                                Text(headed.title(), style = MaterialTheme.typography.titleLarge,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(onClick = { panel = null }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                    }
+                                    Text(headed.title(), style = MaterialTheme.typography.titleLarge)
+                                }
                                 PanelBody(headed)
                             } else {
                                 val smart = isSmartModeSet(status.fanPower, status.waterBoxCustomMode, mopMode)
@@ -913,8 +962,9 @@ fun VacuumDetailScreen(
                 }
             }
 
-            sideBars -> CompactMapLayout(map = { MapHero(it, false) }, status = ControlBand)
-
+            // The map is the screen. Status and controls sit in a fixed band beneath it so the hero
+            // never scrolls out of view and the primary action never moves under the thumb.
+            // On a partly folded iPhone Duo in laptop pose the map ends at the fold, controls below it.
             else -> AboveAndBelowFold(
                 top = { MapHero(Modifier.fillMaxSize(), false) },
                 bottom = { ControlBand() },
@@ -994,20 +1044,6 @@ fun VacuumDetailScreen(
     }
 }
 
-
-/** The rail owns its edge. Measure the status band first and give the map every remaining pixel. */
-@Composable
-internal fun CompactMapLayout(map: @Composable (Modifier) -> Unit, status: @Composable () -> Unit) {
-    Column(
-        Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)),
-    ) {
-        map(Modifier.weight(1f).fillMaxWidth())
-        Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
-            status()
-        }
-    }
-}
 
 @Composable
 private fun MapHeroSection(
@@ -1605,7 +1641,6 @@ private fun StatusBar(
     cleanProgress: CleanProgress,
     lastCleanArea: Long?,
     onHistory: () -> Unit,
-    deviceName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     // clean_area is reported in mm²; show m² with one decimal.
@@ -1668,10 +1703,6 @@ private fun StatusBar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (deviceName != null) {
-                    Text(deviceName, style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1875,39 +1906,33 @@ private fun ColumnScope.ControlRail(
     // A job paused on the dock (recharging mid-clean) still has in_cleaning set and needs Stop too.
     val active = status.state in CLEANING_STATES || status.state == VacuumStateCodes.PAUSED || (status.inCleaning ?: 0) != 0
     val primary = primaryAction(status, selectedRoomCount, actions)
-    // Keep the primary action reachable even in a short landscape window.
-    Column(
-        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
+    IconButton(onClick = onBack) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
+    }
+    IconButton(onClick = onSettings) {
+        Icon(Icons.Default.Settings, contentDescription = "Settings")
+    }
+    Spacer(Modifier.weight(1f))
+    FilledTonalIconButton(onClick = actions.onCleaningMode, modifier = Modifier.size(56.dp)) {
+        Icon(Icons.Default.Tune, contentDescription = "Cleaning mode", modifier = Modifier.size(24.dp))
+    }
+    if (active) {
+        FilledTonalIconButton(onClick = actions.onStop, enabled = !busy, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Default.Stop, contentDescription = "Stop cleaning", modifier = Modifier.size(24.dp))
         }
-        IconButton(onClick = onSettings) {
-            Icon(Icons.Default.Settings, contentDescription = "Settings")
-        }
-        FilledTonalIconButton(onClick = actions.onCleaningMode, modifier = Modifier.size(56.dp)) {
-            Icon(Icons.Default.Tune, contentDescription = "Cleaning mode", modifier = Modifier.size(24.dp))
-        }
-        if (active) {
-            FilledTonalIconButton(onClick = actions.onStop, enabled = !busy, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Default.Stop, contentDescription = "Stop cleaning", modifier = Modifier.size(24.dp))
-            }
-        }
-        FilledTonalIconButton(onClick = actions.onDock, enabled = !busy, modifier = Modifier.size(56.dp)) {
-            Icon(Icons.Default.Home, contentDescription = "Return to dock", modifier = Modifier.size(24.dp))
-        }
-        FilledTonalIconButton(onClick = actions.onMore, modifier = Modifier.size(56.dp)) {
-            Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", modifier = Modifier.size(24.dp))
-        }
+    }
+    FilledTonalIconButton(onClick = actions.onDock, enabled = !busy, modifier = Modifier.size(56.dp)) {
+        Icon(Icons.Default.Home, contentDescription = "Return to dock", modifier = Modifier.size(24.dp))
+    }
+    FilledTonalIconButton(onClick = actions.onMore, modifier = Modifier.size(56.dp)) {
+        Icon(Icons.Default.MoreHoriz, contentDescription = "More actions", modifier = Modifier.size(24.dp))
     }
     Button(
         onClick = primary.run,
         enabled = !busy,
         shape = CircleShape,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-        modifier = Modifier.width(72.dp).heightIn(min = 72.dp),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 16.dp),
+        modifier = Modifier.padding(top = 4.dp).width(68.dp).heightIn(min = 120.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(primary.icon, contentDescription = null, modifier = Modifier.size(24.dp))
@@ -2152,6 +2177,106 @@ private fun RoomsPaneContent(
         }
     }
 }
+
+/**
+ * Laptop pose (iPhone Duo or an Android foldable bent along a horizontal fold): what to watch on the
+ * top half, the camera on robots that have one, otherwise the live map. The bottom half drives the
+ * robot. The halves meet at the fold, so nothing interactive sits on it.
+ */
+@Composable
+private fun TabletopLayout(
+    title: String,
+    battery: Int?,
+    busy: Boolean,
+    cameraAvailable: Boolean,
+    camera: @Composable (onClose: () -> Unit) -> Unit,
+    map: @Composable (Modifier) -> Unit,
+    thumbnail: @Composable (Modifier) -> Unit,
+    onBack: () -> Unit,
+    onMove: (Double, Double) -> Unit,
+    onStop: () -> Unit,
+    onPinGo: () -> Unit,
+    onDock: () -> Unit,
+) {
+    var showCamera by rememberSaveable { mutableStateOf(cameraAvailable) }
+    SplitAtFold(
+        modifier = Modifier.fillMaxSize(),
+        top = {
+            Column(
+                Modifier.fillMaxSize()
+                    .background(MAP_HERO_BACKGROUND)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back", tint = Color.White)
+                    }
+                    PulsingDot(MaterialTheme.colorScheme.error)
+                    Text(
+                        stringResource(Res.string.duo_live, title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (cameraAvailable) {
+                        SingleChoiceSegmentedButtonRow {
+                            SegmentedButton(
+                                selected = showCamera,
+                                onClick = { showCamera = true },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                icon = { Icon(Icons.Default.Videocam, null, Modifier.size(18.dp)) },
+                            ) { Text(stringResource(Res.string.duo_camera)) }
+                            SegmentedButton(
+                                selected = !showCamera,
+                                onClick = { showCamera = false },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                icon = { Icon(Icons.Default.Map, null, Modifier.size(18.dp)) },
+                            ) { Text(stringResource(Res.string.duo_map)) }
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (cameraAvailable && showCamera) {
+                        camera { showCamera = false }
+                        thumbnail(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(width = 160.dp, height = 120.dp).clip(MaterialTheme.shapes.medium))
+                    } else {
+                        map(Modifier.fillMaxSize())
+                    }
+                }
+            }
+        },
+        bottom = {
+            Row(
+                Modifier.fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(24.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RemotePad(onMove = onMove, onStop = onStop)
+                Spacer(Modifier.weight(1f))
+                Column(Modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(Res.string.duo_remote_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = onPinGo, enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp), shape = MaterialTheme.shapes.extraLarge) {
+                        Icon(Icons.Default.Place, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(Res.string.duo_pin_go))
+                    }
+                    OutlinedButton(onClick = onDock, enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp), shape = MaterialTheme.shapes.extraLarge) {
+                        Icon(Icons.Default.Home, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(Res.string.duo_back_to_dock))
+                    }
+                    battery?.let {
+                        Text(stringResource(Res.string.duo_battery, it), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+    )
+}
+
 
 private enum class MoreAction { ROOMS, ZONES, PIN_GO, REMOTE, SCHEDULE, CAMERA, DOCK, HISTORY, MAPS, EDIT_MAP, ROUTINES, FIND_PET }
 

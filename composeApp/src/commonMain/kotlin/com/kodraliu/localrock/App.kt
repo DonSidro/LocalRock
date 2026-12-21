@@ -2,12 +2,6 @@ package com.kodraliu.localrock
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,17 +63,10 @@ fun App(container: AppContainer) {
             ProvideWindowLayout {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     SideBarFrame(modifier = Modifier.fillMaxSize()) {
-                        Column(Modifier.fillMaxSize()) {
-                            val banners by container.messages.banners.collectAsState()
+                        Box(Modifier.fillMaxSize()) {
+                            AppNavHost()
                             MessageBannerArea(container.messages, onOpenDevice = container::requestOpenDevice)
-                            // A banner already sits under the status bar, so the screen below must not
-                            // leave room for it a second time.
-                            val belowBanner = if (banners.isEmpty()) Modifier
-                            else Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                            Box(Modifier.weight(1f).then(belowBanner)) {
-                                AppNavHost()
-                                TransientMessageHost(container.messages)
-                            }
+                            TransientMessageHost(container.messages)
                         }
                     }
                 }

@@ -129,7 +129,7 @@ internal val LocalBannerTop = compositionLocalOf { 0f }
 // The guide already includes system spacing. Reserve its strip exactly once.
 internal fun railWidthDp(guide: Rect?, left: Boolean, windowWidth: Float, fallbackInset: Float): Float {
     val width = guide?.let { if (left) it.right else windowWidth - it.left }
-    return if (width != null && width in 1f..(windowWidth / 2)) maxOf(56f, width)
+    return if (width != null && width in 1f..(windowWidth / 2)) maxOf(84f, width)
     else maxOf(84f, fallbackInset)
 }
 
@@ -200,7 +200,7 @@ private fun Rect.timesDensity(d: Float) = Rect(left * d, top * d, right * d, bot
 /**
  * [TopAppBar] that hands its buttons to the nearest [SideBarFrame] when the layout uses side bars,
  * keeping only the title at the top. Everywhere else it is a plain [TopAppBar].
- * A screen that passes [rail] supplies its own navigation and places the title in its content.
+ * A screen that passes [rail] fills the side rail itself, its back button included.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -228,6 +228,5 @@ fun AppTopBar(
         host.bars.add(bar)
         onDispose { host.bars.remove(bar) }
     }
-    // The compact map supplies a custom rail and places its title in the status card.
-    if (rail == null) TopAppBar(title = title, modifier = modifier, colors = colors)
+    TopAppBar(title = title, modifier = modifier, colors = colors)
 }

@@ -43,7 +43,7 @@ import com.kodraliu.localrock.ui.MicrophonePermissionHost
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
+fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit, embedded: Boolean = false) {
     val videoEnabled by viewModel.videoEnabled.collectAsState()
     val modelSupport = remember(viewModel) { cameraModelSupport(viewModel.modelName) }
     var testingEnabled by remember(viewModel) { mutableStateOf(false) }
@@ -175,9 +175,9 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
         modifier = Modifier.imePadding(),
         containerColor = Color.Black,
         contentColor = Color.White,
-        contentWindowInsets = if (expanded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+        contentWindowInsets = if (expanded || embedded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         topBar = {
-            if (!expanded) AppTopBar(
+            if (!expanded && !embedded) AppTopBar(
                 title = { Text(if (viewing) "Remote viewing · ${selectedTest.code}" else "Remote viewing", color = Color.White) },
                 navigationIcon = {
                     IconButton(onClick = { requestExit(true) }) {

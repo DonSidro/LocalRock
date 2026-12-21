@@ -61,17 +61,16 @@ class FoldTest {
     }
 
     @Test
-    fun bar_guide_replaces_the_fallback_inset_on_either_edge() {
-        assertEquals(64f, railWidthDp(Rect(402f, 152f, 466f, 650f), false, 466f, 84f))
-        assertEquals(64f, railWidthDp(Rect(0f, 152f, 64f, 650f), true, 466f, 84f))
+    fun rail_respects_duo_minimum_on_either_edge() {
+        assertEquals(84f, railWidthDp(Rect(402f, 152f, 466f, 650f), false, 466f, 84f))
+        assertEquals(84f, railWidthDp(Rect(0f, 152f, 64f, 650f), true, 466f, 84f))
         assertEquals(84f, railWidthDp(null, false, 466f, 0f))
     }
 
     @Test
-    fun native_bar_placement_overrides_aspect_ratio() {
-        val inner = iosWindowLayout(true, true, 669f, 951f, FoldBounds(334f, 0f, 335f, 951f, false))
-        assertEquals(false, inner.copy(verticalBar = false).sideBars)
-        val landscape = iosWindowLayout(true, true, 951f, 669f, null)
-        assertEquals(true, landscape.copy(verticalBar = true).sideBars)
+    fun duo_rail_is_available_before_the_first_hinge_update() {
+        assertEquals(true, iosWindowLayout(true, true, 669f, 951f, null).sideBars)
+        assertEquals(true, iosWindowLayout(true, true, 951f, 669f, null).sideBars)
+        assertEquals(false, iosWindowLayout(true, true, 744f, 1133f, null).sideBars)
     }
 }
