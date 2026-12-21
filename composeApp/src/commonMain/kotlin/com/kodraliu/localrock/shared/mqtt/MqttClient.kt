@@ -5,6 +5,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -137,7 +139,7 @@ class MqttClient(
         if (c != null && c.isConnected) {
             withContext(Dispatchers.Default) {
                 runCatching { ioMutex.withLock { c.subscribe(topic, qos) } }
-                    .onFailure { println("[VacLocal] MQTT subscribe $topic failed (will retry on reconnect): ${it.message}") }
+                    .onFailure { println("[VacLocal] MQTT subscribe failed (will retry on reconnect): ${it::class.simpleName}") }
             }
         }
     }
@@ -180,19 +182,23 @@ class MqttClient(
         if (!d.isCompleted) d.complete(Unit)
     }
 
-    suspend fun disconnect() {
-        val c = mutex.withLock {
+    suspend fun disconnect() = withContext(NonCancellable) {
+        val supervisor = mutex.withLock {
             closed = true
             subscriptions.clear()
-            val existing = conn
-            conn = null
-            currentDisconnect = null
-            existing
+            params = null
+            _connected.value = false
+            superviseJob
         }
-        mutex.withLock { superviseJob }?.cancel()
-        mutex.withLock { superviseJob = null }
-        runCatching { c?.close() }
-        _connected.value = false
+        // The supervisor owns the socket. Wait for its cleanup before the next login.
+        supervisor?.cancelAndJoin()
+        mutex.withLock {
+            if (superviseJob === supervisor) {
+                superviseJob = null
+                lastMessageMark = null
+                _connected.value = false
+            }
+        }
     }
 
     private suspend fun superviseLoop() {
@@ -222,7 +228,8 @@ class MqttClient(
                         }
                         if (!disconnected.isCompleted) disconnected.complete(Unit)
                     },
-                    onMessage = { topic, payload ->
+                    onMessage = message@{ topic, payload ->
+                        if (disconnected.isCompleted) return@message
                         lastMessageMark = TimeSource.Monotonic.markNow()
                         _messages.tryEmit(MqttMessage(topic, payload))
                     },
@@ -244,7 +251,7 @@ class MqttClient(
                 _connected.value = true
                 backoffMs = initialBackoffMs
                 failedAttempts = 0
-                println("[VacLocal] MQTT connected host=${p.creds.host}:${p.creds.port} user=${p.creds.username}")
+                println("[VacLocal] MQTT connected")
                 resubscribeAll(c)
 
                 disconnected.await()
@@ -255,15 +262,15 @@ class MqttClient(
             } catch (e: Throwable) {
                 _connected.value = false
                 failedAttempts++
-                println("[VacLocal] MQTT connect attempt failed (#$failedAttempts) host=${p.creds.host}:${p.creds.port}: ${e::class.simpleName}: ${e.message}")
+                println("[VacLocal] MQTT connect attempt failed (#$failedAttempts): ${e::class.simpleName}")
                 // The server mints a fresh session per login and rejects credentials from an
                 // expired one, so repeated failures are more likely stale creds than a dead network.
                 if (failedAttempts >= RELOGIN_AFTER_ATTEMPTS) {
                     val refreshed = runCatching { credentialRefresher?.invoke(failedAttempts, e) }
-                        .onFailure { println("[VacLocal] MQTT credential refresh threw: ${it.message}") }
+                        .onFailure { println("[VacLocal] MQTT credential refresh threw: ${it::class.simpleName}") }
                         .getOrNull()
                     if (refreshed != null) {
-                        println("[VacLocal] MQTT credentials refreshed — retrying as user=${refreshed.username}")
+                        println("[VacLocal] MQTT credentials refreshed")
                         mutex.withLock { params = params?.copy(creds = refreshed) }
                         // The wait keeps growing: a broker that stays unreachable after a fresh login
                         // would otherwise get a new login every few seconds, and every login replaces
@@ -272,12 +279,14 @@ class MqttClient(
                     }
                 }
             } finally {
-                val closing = c
-                mutex.withLock {
-                    if (conn === closing) conn = null
-                    if (currentDisconnect === disconnected) currentDisconnect = null
+                disconnected.complete(Unit)
+                withContext(NonCancellable) {
+                    mutex.withLock {
+                        if (conn === c) conn = null
+                        if (currentDisconnect === disconnected) currentDisconnect = null
+                    }
+                    c?.let { runCatching { it.close() } }
                 }
-                closing?.let { runCatching { it.close() } }
             }
 
             if (isClosed()) break
@@ -293,7 +302,7 @@ class MqttClient(
         if (subs.isEmpty()) return
         for ((topic, qos) in subs) {
             runCatching { ioMutex.withLock { c.subscribe(topic, qos) } }
-                .onFailure { println("[VacLocal] MQTT resubscribe $topic failed: ${it.message}") }
+                .onFailure { println("[VacLocal] MQTT resubscribe failed: ${it::class.simpleName}") }
         }
         println("[VacLocal] MQTT (re)subscribed ${subs.size} topic(s)")
     }

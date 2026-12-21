@@ -2,5 +2,4 @@
 <resources>
     <!-- Matches the app's dark Material background so there's no white flash on cold start. -->
     <color name="splash_background">#141218</color>
-    <color name="brand_teal">#4CDADA</color>
 </resources>

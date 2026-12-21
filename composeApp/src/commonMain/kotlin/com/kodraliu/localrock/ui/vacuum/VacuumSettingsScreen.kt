@@ -98,7 +98,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.buildAnnotatedString
@@ -393,7 +392,9 @@ fun VacuumRemoteScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
 fun VacuumPinGoScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
     val parsedMap by viewModel.repository.parsedMap.collectAsState()
     val busy by viewModel.busy.collectAsState()
+    val floor by viewModel.repository.currentFloorFlag.collectAsState()
     PinGoScreen(
+        floor = floor,
         parsedMap = parsedMap,
         busy = busy,
         // A refusal is shown by run(); onSent only fires once the robot has accepted the target.
@@ -2305,14 +2306,16 @@ private fun RcButton(icon: ImageVector, contentDescription: String, onClick: () 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PinGoScreen(
+    floor: Int,
     parsedMap: ParsedMap?,
     busy: Boolean,
     onGoto: (x: Int, y: Int, onSent: () -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
-    var tapPoint by remember { mutableStateOf<Offset?>(null) }
-    var imageSize by remember { mutableStateOf(IntSize.Zero) }
-    var sent by remember { mutableStateOf(false) }
+    // Robot coordinates survive resizing and rotation. Discard a target on a different floor.
+    val frame = parsedMap?.viewportIdentity(floor)
+    var target by remember(frame) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var sent by remember(frame) { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -2322,15 +2325,10 @@ private fun PinGoScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
-                    if (tapPoint != null && parsedMap != null && !sent) {
+                    if (target != null && parsedMap != null && !sent) {
                         TextButton(enabled = !busy, onClick = {
-                            val tp = tapPoint ?: return@TextButton
-                            val pm = parsedMap ?: return@TextButton
-                            if (imageSize.width > 0 && imageSize.height > 0) {
-                                // app_goto_target takes robot millimetres, not bitmap cells (#34).
-                                val (xMm, yMm) = pm.canvasToMm(tp, imageSize.width.toFloat(), imageSize.height.toFloat())
-                                onGoto(xMm, yMm) { if (tapPoint == tp) sent = true }
-                            }
+                            val point = target ?: return@TextButton
+                            onGoto(point.first, point.second) { if (target == point) sent = true }
                         }) { Text("Go") }
                     }
                 },
@@ -2366,12 +2364,10 @@ private fun PinGoScreen(
                 ) {
                     Canvas(
                         modifier = Modifier
-                            .fillMaxWidth()
                             .aspectRatio(aspectRatio)
-                            .onSizeChanged { imageSize = it }
-                            .pointerInput(parsedMap) {
+                            .pointerInput(frame) {
                                 detectTapGestures { offset ->
-                                    tapPoint = offset
+                                    target = parsedMap.canvasToMm(offset, size.width.toFloat(), size.height.toFloat())
                                     sent = false
                                 }
                             },
@@ -2384,7 +2380,8 @@ private fun PinGoScreen(
                             dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                             filterQuality = FilterQuality.None,
                         )
-                        tapPoint?.let { tp ->
+                        target?.let { point ->
+                            val tp = parsedMap.mmToCanvas(point.first, point.second, size.width, size.height)
                             drawCircle(color = AppColors.AccentRed.copy(alpha = 0.85f), radius = 22f, center = tp)
                             drawCircle(color = Color.White, radius = 9f, center = tp)
                         }
@@ -2393,7 +2390,7 @@ private fun PinGoScreen(
                 Text(
                     text = when {
                         sent -> "Command sent! Robot is heading there."
-                        tapPoint != null -> "Target set — tap Go to send the robot there."
+                        target != null -> "Target set — tap Go to send the robot there."
                         else -> "Tap on the map to set a destination."
                     },
                     modifier = Modifier

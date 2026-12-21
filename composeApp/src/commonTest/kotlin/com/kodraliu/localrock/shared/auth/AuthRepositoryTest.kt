@@ -11,6 +11,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import com.kodraliu.localrock.shared.demo.DemoData
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,5 +80,46 @@ class AuthRepositoryTest {
     @Test
     fun non_json_errors_keep_the_credentials() = runTest {
         assertCredentialsKept("Bad Gateway", HttpStatusCode.BadGateway, "text/plain")
+    }
+
+    @Test
+    fun a_delayed_relogin_cannot_restore_a_signed_out_session() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val client = HttpClient(MockEngine {
+            started.complete(Unit)
+            resume.await()
+            respond("""{"code":200,"data":${ProdJson.encodeToString(DemoData.userData)}}""")
+        }) { install(ContentNegotiation) { json(ProdJson) } }
+        try {
+            val auth = AuthRepository(settings, LoginApi(client))
+            val pending = async { auth.reLogin() }
+            started.await()
+            auth.logout()
+            resume.complete(Unit)
+            assertNull(pending.await())
+            assertNull(auth.userData.value)
+            assertNull(settings.readUserDataJson())
+            assertNull(settings.readLoginCredentials())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun logout_clears_household_data_and_keeps_the_server_address() = runTest {
+        settings.setServerBaseUrl("https://example.test")
+        settings.setCameraPin("one", "1234")
+        settings.setWifiCredentials("home", "secret")
+        settings.setAdminPassword("admin")
+        settings.setLastOpenedDuid("one")
+        val auth = repo("", HttpStatusCode.OK)
+        auth.logout()
+        assertNull(settings.wifiPassword.value)
+        assertNull(settings.wifiSsid.value)
+        assertNull(settings.adminPassword.value)
+        assertNull(settings.cameraPin("one"))
+        assertNull(settings.lastOpenedDuid.value)
+        assertEquals("https://example.test", settings.serverBaseUrl.value)
     }
 }

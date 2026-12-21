@@ -66,18 +66,20 @@ fun ZoneCleanScreen(
 ) {
     val parsedMap by viewModel.repository.parsedMap.collectAsState()
     val busy by viewModel.busy.collectAsState()
-    var zones by remember { mutableStateOf<List<ZoneRect>>(emptyList()) }
-    var dragStart by remember { mutableStateOf<Offset?>(null) }
-    var dragCurrent by remember { mutableStateOf<Offset?>(null) }
-    var sent by remember { mutableStateOf(false) }
+    val floor by viewModel.repository.currentFloorFlag.collectAsState()
+    val frame = parsedMap?.viewportIdentity(floor)
+    var zones by remember(frame) { mutableStateOf<List<ZoneRect>>(emptyList()) }
+    var dragStart by remember(frame) { mutableStateOf<Offset?>(null) }
+    var dragCurrent by remember(frame) { mutableStateOf<Offset?>(null) }
+    var sent by remember(frame) { mutableStateOf(false) }
     // The zone tapped for editing, and the move or corner drag on it in progress.
-    var selected by remember { mutableStateOf<Int?>(null) }
-    var edit by remember { mutableStateOf<ZoneDrag?>(null) }
-    var mapScale by remember { mutableStateOf(1f) }
-    var mapOffset by remember { mutableStateOf(Offset.Zero) }
+    var selected by remember(frame) { mutableStateOf<Int?>(null) }
+    var edit by remember(frame) { mutableStateOf<ZoneDrag?>(null) }
+    var mapScale by remember(frame) { mutableStateOf(1f) }
+    var mapOffset by remember(frame) { mutableStateOf(Offset.Zero) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     // The map size the view was last framed for: a new map size frames it again, a resized view keeps the zoom.
-    var framedFor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var framedFor by remember(frame) { mutableStateOf<Pair<Int, Int>?>(null) }
 
     Scaffold(
         topBar = {
@@ -102,7 +104,7 @@ fun ZoneCleanScreen(
                             val selectedZones = zones
                             viewModel.run {
                                 it.cleanZones(selectedZones)
-                                sent = true
+                                if (zones == selectedZones) sent = true
                             }
                         }) { Text("Start") }
                     }
@@ -161,7 +163,7 @@ fun ZoneCleanScreen(
                                 read = { mapScale to mapOffset },
                                 write = { s, o -> mapScale = s; mapOffset = o },
                             )
-                            .pointerInput(Unit) {
+                            .pointerInput(frame) {
                                 // A tap selects the zone under it for editing, or clears the selection;
                                 // a double tap returns to the framed floor plan.
                                 detectTapGestures(onTap = { tap ->
@@ -177,7 +179,7 @@ fun ZoneCleanScreen(
                                     mapOffset = offset
                                 })
                             }
-                            .pointerInput(Unit) {
+                            .pointerInput(frame) {
                                 // Screen position -> map canvas position, kept on the map.
                                 fun mapPoint(p: Offset): Offset {
                                     val content = currentMap.fittedSize(size.toSize())
@@ -199,7 +201,7 @@ fun ZoneCleanScreen(
                                                 ZONE_HANDLE_REACH.toPx()
                                         } ?: -1
                                         edit = when {
-                                            zone == null || index == null -> null
+                                            zone == null -> null
                                             corner >= 0 -> ZoneDrag.Corner(index, zone, corner)
                                             zoneScreenRect(map, zone, content, mapScale, mapOffset).contains(offset) ->
                                                 ZoneDrag.Move(index, zone, map.canvasToMm(mapPoint(offset), content.width, content.height))

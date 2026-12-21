@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonElement
+import com.kodraliu.localrock.shared.vacuum.changedFields
 
 /**
  * Watches robots for as long as the process lives, whichever screen is open. It keeps its own
@@ -95,11 +95,8 @@ class RobotMonitor(
                 launch {
                     // The session hands out everything pushed so far each time; only what changed
                     // is news. Replaying the rest would bring back an error the robot has cleared.
-                    var seen = emptyMap<Int, JsonElement>()
-                    session.dpsUpdates.collect { all ->
-                        val changed = all.filter { (key, value) -> seen[key] != value }
-                        seen = all
-                        if (changed.isNotEmpty()) advance { it.applyDpsPush(changed) }
+                    session.dpsUpdates.changedFields().collect { changed ->
+                        advance { it.applyDpsPush(changed) }
                     }
                 }
                 var tick = 0

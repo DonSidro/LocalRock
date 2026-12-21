@@ -118,6 +118,18 @@ class AppSettings(private val settings: Settings) {
         _wifiPassword.value = password
     }
 
+    /** Pairing secrets and camera PINs belong to the signed-in household. */
+    internal fun clearHousehold() {
+        setAdminPassword(null)
+        settings.remove(KEY_WIFI_SSID)
+        settings.remove(KEY_WIFI_PASSWORD)
+        settings.remove(KEY_LAST_OPENED_DUID)
+        settings.keys.filter { it.startsWith("camera_pin_") }.forEach { settings.remove(it) }
+        _wifiSsid.value = null
+        _wifiPassword.value = null
+        _lastOpenedDuid.value = null
+    }
+
     /** The robot most recently opened, so a fresh launch can go straight back to it. */
     private val _lastOpenedDuid = MutableStateFlow(settings.getStringOrNull(KEY_LAST_OPENED_DUID))
     val lastOpenedDuid: StateFlow<String?> = _lastOpenedDuid.asStateFlow()

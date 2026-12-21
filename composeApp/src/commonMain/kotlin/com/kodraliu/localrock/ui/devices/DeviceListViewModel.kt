@@ -44,5 +44,10 @@ class DeviceListViewModel(
         }
     }
 
-    fun logout() = container.authRepository.logout()
+    fun logout() {
+        viewModelScope.launch {
+            container.consumePendingOpen()
+            container.deviceRepository.logout()
+        }
+    }
 }

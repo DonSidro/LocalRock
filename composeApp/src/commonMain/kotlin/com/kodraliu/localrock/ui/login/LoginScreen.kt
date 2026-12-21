@@ -47,6 +47,7 @@ import com.kodraliu.localrock.shared.demo.isDemoCredentials
 import com.kodraliu.localrock.ui.LocalAppContainer
 import com.kodraliu.localrock.ui.adaptive.CenteredContent
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,12 +81,14 @@ class LoginModel(
             auth.enterDemo()
             return
         }
+        if (!_busy.compareAndSet(false, true)) return
         scope.launch {
-            _busy.value = true
             _error.value = null
             try {
                 auth.login(_email.value.trim(), _code.value.trim())
-            } catch (e: Throwable) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 // Server messages stay as they are; an empty one is shown as a translated fallback.
                 _error.value = e.message ?: ""
             } finally {

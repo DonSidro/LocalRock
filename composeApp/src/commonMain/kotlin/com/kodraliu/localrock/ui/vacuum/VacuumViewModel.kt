@@ -49,6 +49,8 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -331,6 +333,7 @@ class VacuumViewModel(
                     else -> FirmwareUpdateState.UpToDate(info.currentVersion ?: firmwareVersion)
                 }
             } catch (e: Throwable) {
+                coroutineContext.ensureActive()
                 FirmwareUpdateState.Unavailable(describe(e))
             }
         }
@@ -407,20 +410,24 @@ class VacuumViewModel(
         }
     }
 
+    private var snapshotJob: Job? = null
+
     @OptIn(ExperimentalEncodingApi::class)
     fun loadLastKnown() {
-        viewModelScope.launch {
+        if (snapshotJob?.isActive == true) return
+        snapshotJob = viewModelScope.launch {
             val snapshot = runCatching { container.deviceRepository.lastKnown(device.duid) }.getOrNull() ?: return@launch
-            if ((status.value.state != null || status.value.battery != null) && !repository.unresponsive.value) return@launch
-            _lastKnown.value = snapshot
-            _lastKnownMap.value = snapshot.map
-                ?.let { encoded ->
+            val map = snapshot.map?.let { encoded ->
+                withContext(Dispatchers.Default) {
                     runCatching {
                         val bytes = Base64.decode(encoded)
                         runCatching { parseB01Map(bytes) }.getOrNull() ?: parseLegacyMap(bytes)
-                    }.getOrNull()
+                    }.getOrNull()?.withRoomTable(snapshot.rooms)
                 }
-                ?.withRoomTable(snapshot.rooms)
+            }
+            if ((status.value.state != null || status.value.battery != null) && !repository.unresponsive.value) return@launch
+            _lastKnown.value = snapshot
+            _lastKnownMap.value = map
         }
     }
 
@@ -487,6 +494,7 @@ class VacuumViewModel(
             _routines.value = try {
                 RoutinesState.Loaded(container.deviceRepository.scenes(device.duid))
             } catch (e: Throwable) {
+                coroutineContext.ensureActive()
                 RoutinesState.Failed(describe(e))
             }
         }
@@ -568,6 +576,7 @@ class VacuumViewModel(
             try {
                 action(repository)
             } catch (e: Throwable) {
+                coroutineContext.ensureActive()
                 container.messages.error(describe(e))
                 runCatching { repository.fetchRobotSettings() }
             }

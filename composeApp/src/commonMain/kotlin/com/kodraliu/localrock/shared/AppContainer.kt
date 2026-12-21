@@ -272,7 +272,7 @@ class AppContainer(
             val creds = deriveMqttCreds(ud.rriot)
 
             val clientId = "vaclocal-${ud.rruid}-${appSettings.installId}"
-            println("[VacLocal] MQTT connecting host=${creds.host}:${creds.port} tls=${creds.tls}")
+            println("[VacLocal] MQTT connecting tls=${creds.tls}")
             mqttClient.credentialRefresher = ::refreshMqttCredentials
             mqttClient.start(creds, clientId = clientId)
             mqttStarted = true
@@ -325,7 +325,7 @@ class AppContainer(
                 null
             }
             else -> {
-                println("[VacLocal] MQTT failed $attempt times (${error.message}) — re-authenticating")
+                println("[VacLocal] MQTT failed $attempt times (${error::class.simpleName}) — re-authenticating")
                 // Live VacuumRepositories resolve their topics from userData on every poll, so a
                 // renewed session is picked up without rebuilding them.
                 authRepository.reLogin()?.let { fresh -> deriveMqttCreds(fresh.rriot) }
@@ -428,7 +428,7 @@ class AppContainer(
                     return true
                 } catch (e: TimeoutCancellationException) {
                     silences++
-                    println("[VacLocal] probe ${device.duid}: no reply within ${PROBE_TIMEOUT_MS}ms")
+                    println("[VacLocal] probe: no reply within ${PROBE_TIMEOUT_MS}ms")
                 } catch (e: MqttClientException) {
                     if (++linkFailures >= PROBE_LINK_RETRIES) throw e
                     delay(PROBE_LINK_RETRY_DELAY_MS)
@@ -476,8 +476,6 @@ class AppContainer(
         val ud = authRepository.userData.value
             ?: error("vacuumRepositoryFor called before login")
         val topicsProvider = topicsProviderFor(device.duid)
-        val topics = topicsProvider()
-        println("[VacLocal] repo duid=${device.duid} sub=${topics.subscribeTopic} pub=${topics.publishTopic}")
         val localKey = device.localKey
             ?: error("Device ${device.duid} has no localKey — cannot control vacuum")
         return VacuumRepository(

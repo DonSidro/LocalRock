@@ -8,7 +8,7 @@ import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
-import java.util.Base64
+import kotlin.io.encoding.Base64
 import javax.crypto.Cipher
 
 actual class RsaKeyPair internal constructor(
@@ -16,7 +16,7 @@ actual class RsaKeyPair internal constructor(
     private val privateKey: PrivateKey,
 ) {
     actual val publicKeyPem: String by lazy {
-        val encoded = Base64.getEncoder().encodeToString(publicKey.encoded)
+        val encoded = Base64.encode(publicKey.encoded)
         buildString {
             append("-----BEGIN PUBLIC KEY-----\n")
             encoded.chunked(64).forEach { append(it).append('\n') }
@@ -72,5 +72,5 @@ private fun decodePem(pem: String): ByteArray {
         .replace("\r", "")
         .replace("\n", "")
         .replace(" ", "")
-    return Base64.getDecoder().decode(body)
+    return Base64.decode(body)
 }

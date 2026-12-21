@@ -13,7 +13,6 @@ import com.kodraliu.localrock.shared.model.Room
 import com.kodraliu.localrock.shared.mqtt.MqttClient
 import com.kodraliu.localrock.shared.mqtt.MqttTopics
 import com.kodraliu.localrock.shared.protocol.V1Response
-import com.kodraliu.localrock.shared.protocol.saveDebugBlob
 import com.kodraliu.localrock.shared.vacuum.map.FloorMaterial
 import com.kodraliu.localrock.shared.vacuum.map.MapFormat
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
@@ -35,6 +34,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -80,8 +84,6 @@ class VacuumRepository(
     private val _status = MutableStateFlow(VacuumStatus())
     val status: StateFlow<VacuumStatus> = _status
 
-    private val _mapBytes = MutableStateFlow<ByteArray?>(null)
-    val mapBytes: StateFlow<ByteArray?> = _mapBytes
 
     private val _parsedMap = MutableStateFlow<ParsedMap?>(null)
     val parsedMap: StateFlow<ParsedMap?> = _parsedMap
@@ -225,11 +227,9 @@ class VacuumRepository(
             seedDemo()
             return
         }
-        println("[VacLocal] attach duid=$duid")
         session.start()
         dpsJob = scope.launch {
-            session.dpsUpdates.collect { dps ->
-                println("[VacLocal] dps push: ${dps.keys}")
+            session.dpsUpdates.changedFields().collect { dps ->
                 unansweredPolls.heardFromRobot()
                 _status.update { it.applyDpsPush(dps) }
             }
@@ -247,7 +247,6 @@ class VacuumRepository(
                         consecutiveFailures = 0
                         unansweredPolls.heardFromRobot()
                         if (fresh != null) {
-                            println("[VacLocal] get_status ok: state=${fresh.state} battery=${fresh.battery}")
                             _status.update { it.merge(fresh) }
                         } else {
                             println("[VacLocal] get_status returned null (empty result)")
@@ -297,8 +296,7 @@ class VacuumRepository(
     }
 
 
-    @kotlin.concurrent.Volatile
-    private var liveMapViewers = 0
+    private val liveMapViewers = MutableStateFlow(0)
 
     /**
      * A screen that shows the map calls this with true while it is open and false when it closes, so the
@@ -306,17 +304,14 @@ class VacuumRepository(
      * keeps the normal rate. Overlapping callers are counted.
      */
     fun setLiveMapRate(on: Boolean) {
-        liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
+        liveMapViewers.update { (it + if (on) 1 else -1).coerceAtLeast(0) }
     }
 
     private suspend fun waitForNextMapPoll(normalMs: Long) {
-        var waited = 0L
-        while (true) {
-            val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
-            if (waited >= mapPollIntervalMs(live, normalMs)) break
-            delay(250)
-            waited += 250
+        val live = combine(liveMapViewers, _status) { viewers, status ->
+            viewers > 0 && status.state in ACTIVE_STATES
         }
+        awaitMapPoll(live, normalMs)
     }
 
     suspend fun forceReconnect() {
@@ -339,7 +334,9 @@ class VacuumRepository(
         floorSwitchRefreshJob?.cancel(); floorSwitchRefreshJob = null
         floorSwitchGeneration++
         _floorSwitchLoading.value = false
-        scope.launch { session.close() }
+        // The repository belongs to one ViewModel. Also stop eager state collectors and timers.
+        scope.cancel()
+        CoroutineScope(Dispatchers.Default).launch { session.close() }
     }
 
     suspend fun pause(): V1Response = session.appPause().requireOk("app_pause")
@@ -367,7 +364,6 @@ class VacuumRepository(
             val mapping = parseRoomMapping(result)
             if (mapping.isNotEmpty()) {
                 segmentToRoomId = mapping
-                println("[VacLocal] room mapping seg->roomId=$mapping resolved=${mapping.mapValues { homeRoomNames[it.value] ?: "(no home name)" }}")
                 applyRoomNames()
             }
         }
@@ -377,7 +373,6 @@ class VacuumRepository(
 
     fun setHomeRooms(rooms: List<Room>) {
         homeRoomNames = rooms.associate { it.id to it.name }
-        println("[VacLocal] home rooms (roomId->name)=$homeRoomNames")
         applyRoomNames()
     }
 
@@ -896,7 +891,6 @@ class VacuumRepository(
         fetchFloorMaps()
         if (_floorMaps.value.any { it.mapFlag == mapFlag }) throw MapEditException(NOT_CONFIRMED)
         _parsedMap.value = null
-        _mapBytes.value = null
         _rooms.value = emptyList()
         rawSegmentTable = null
     }
@@ -1730,7 +1724,6 @@ class VacuumRepository(
         runCatching { refreshStatus() }
         rawSegmentTable = null
         _parsedMap.value = null
-        _mapBytes.value = null
         runCatching { fetchMap() }
         // A Saros 20 took up to a minute to load the other map and kept sending the old one until
         // then, which showed under the new map's name (#54). Ask again often until it has caught up.
@@ -1782,10 +1775,11 @@ class VacuumRepository(
         readMap(session.fetchCleanRecordMap(createSecurityData(rriotKeyProvider()), beginEpoch).data)
     }
 
-    private fun readMap(data: ByteArray): ParsedMap =
+    private suspend fun readMap(data: ByteArray): ParsedMap = withContext(Dispatchers.Default) {
         runCatching { parseB01Map(data) }.getOrNull()
             ?: runCatching { parseLegacyMap(data) }.getOrNull()
             ?: throw MapEditException("The robot sent a map this app can't read")
+    }
 
     private val photoMutex = Mutex()
     private val obstaclePhotos = mutableMapOf<String, ObstaclePhotoData>()
@@ -1814,29 +1808,12 @@ class VacuumRepository(
         val sd = createSecurityData(rriotKeyProvider())
         try {
             val resp = session.fetchMap(sd, timeoutMs = 60_000L)
-            _mapBytes.value = resp.data
             val sizeKb = resp.data.size / 1024
-            // Try B01 first (Q-series / newer firmware), then legacy "rr"-magic (S-series).
-            val b01 = runCatching { parseB01Map(resp.data) }
-            val parsed = b01.getOrNull()
-                ?: runCatching { parseLegacyMap(resp.data) }.getOrNull()
+            val parsed = readMap(resp.data)
             _parsedMap.value = parsed
-            if (parsed != null && parsed.rooms.isNotEmpty()) {
-                _rooms.value = parsed.rooms
-            }
+            if (parsed.rooms.isNotEmpty()) _rooms.value = parsed.rooms
             applyRoomNames()
-            if (parsed == null) {
-                val first8 = resp.data.take(8).joinToString("") {
-                    val v = it.toInt() and 0xff
-                    "${HEX[v ushr 4]}${HEX[v and 0x0f]}"
-                }
-                val savedPath = saveDebugBlob("vaclocal-map-${duid}-${nowEpochSeconds()}.bin", resp.data)
-                val saved = savedPath?.let { " • saved → $it" } ?: ""
-                _mapStatus.value = "ok: $sizeKb KB, no parser matched — head=$first8$saved"
-            } else {
-                val format = if (b01.isSuccess) "B01" else "legacy"
-                _mapStatus.value = "ok: $sizeKb KB, ${parsed.width}×${parsed.height} $format"
-            }
+            _mapStatus.value = "ok: $sizeKb KB, ${parsed.width}×${parsed.height} ${parsed.format}"
             return resp
         } catch (e: Throwable) {
             _mapStatus.value = "failed: ${e::class.simpleName}: ${e.message ?: "(no message)"}"
@@ -1845,7 +1822,6 @@ class VacuumRepository(
     }
 
     private companion object {
-        val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
         val ConsumableJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
         const val MAP_FAST_POLL_MS = 8_000L
         const val MAP_IDLE_POLL_MS = 60_000L
@@ -1972,6 +1948,19 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
 }
 
 
+/** Changing rate adjusts the original deadline. Unrelated status updates never restart it. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal suspend fun awaitMapPoll(
+    live: Flow<Boolean>,
+    normalMs: Long,
+    clock: TimeSource = TimeSource.Monotonic,
+) {
+    val started = clock.markNow()
+    live.distinctUntilChanged().mapLatest { fast ->
+        delay(mapPollIntervalMs(fast, normalMs) - started.elapsedNow().inWholeMilliseconds)
+    }.first()
+}
+
 internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
 
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
@@ -2000,13 +1989,13 @@ internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
 
 internal fun VacuumStatus.applyDpsPush(push: Map<Int, JsonElement>): VacuumStatus {
     if (push.isEmpty()) return this
-    val state = push[121]?.jsonPrimitive?.intOrNull ?: state
-    val battery = push[122]?.jsonPrimitive?.intOrNull ?: battery
-    val fanPower = push[123]?.jsonPrimitive?.intOrNull ?: fanPower
-    val waterBoxMode = push[124]?.jsonPrimitive?.intOrNull ?: waterBoxCustomMode
-    val errorCode = push[120]?.jsonPrimitive?.intOrNull ?: this.errorCode
-    val chargeStatus = push[133]?.jsonPrimitive?.intOrNull ?: this.chargeStatus
-    val dryStatus = push[134]?.jsonPrimitive?.intOrNull ?: this.dryStatus
+    val state = (push[121] as? JsonPrimitive)?.intOrNull ?: state
+    val battery = (push[122] as? JsonPrimitive)?.intOrNull ?: battery
+    val fanPower = (push[123] as? JsonPrimitive)?.intOrNull ?: fanPower
+    val waterBoxMode = (push[124] as? JsonPrimitive)?.intOrNull ?: waterBoxCustomMode
+    val errorCode = (push[120] as? JsonPrimitive)?.intOrNull ?: this.errorCode
+    val chargeStatus = (push[133] as? JsonPrimitive)?.intOrNull ?: this.chargeStatus
+    val dryStatus = (push[134] as? JsonPrimitive)?.intOrNull ?: this.dryStatus
     return copy(
         state = state,
         battery = battery,

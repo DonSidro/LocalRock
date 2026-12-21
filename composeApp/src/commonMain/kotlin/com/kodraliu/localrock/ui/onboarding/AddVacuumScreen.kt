@@ -103,7 +103,16 @@ private class AddVacuumModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    fun selectDuid(duid: String) { _selectedDuid.value = duid }
+    fun selectDuid(duid: String) {
+        _selectedDuid.value = duid
+        _result.value = null
+        _error.value = null
+    }
+
+    fun permissionDenied(message: String) {
+        _result.value = null
+        _error.value = message
+    }
 
     fun loadDevices(adminPassword: String) {
         if (_loadingDevices.value || _running.value) return
@@ -111,8 +120,8 @@ private class AddVacuumModel(
             _loadingDevices.value = true
             _error.value = null
             try {
-                container.appSettings.setAdminPassword(adminPassword)
                 adminApi.login(adminPassword)
+                container.appSettings.setAdminPassword(adminPassword)
                 val list = adminApi.listDevices()
                 _devices.value = list
                 if (_selectedDuid.value == null || _selectedDuid.value !in list.map { it.duid }) {
@@ -122,6 +131,8 @@ private class AddVacuumModel(
                     _error.value = "No vacuums are available for onboarding yet. " +
                         "Finish the cloud import / fetch-data step on the server first."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 _error.value = describe(e)
             } finally {
@@ -131,7 +142,7 @@ private class AddVacuumModel(
     }
 
     fun start(adminPassword: String, ssid: String, password: String, timezone: String) {
-        if (_running.value) return
+        if (_loadingDevices.value || _running.value) return
         val duid = _selectedDuid.value
         scope.launch {
             _running.value = true
@@ -143,10 +154,10 @@ private class AddVacuumModel(
                     ?: error("Server URL not set")
                 if (duid == null) error("Load and select a vacuum to onboard first")
 
-                container.appSettings.setAdminPassword(adminPassword)
                 // 1. Register a server-side onboarding session so the server recovers the
                 //    vacuum's public key while we provision it.
                 adminApi.login(adminPassword)
+                container.appSettings.setAdminPassword(adminPassword)
                 // Checked before the phone leaves the home network, where a broken stack is still easy to report.
                 val problems = adminApi.stackProblems()
                 if (problems.isNotEmpty()) error("The server is not ready for a vacuum: " + problems.joinToString("; "))
@@ -179,11 +190,13 @@ private class AddVacuumModel(
                         "The server reported an identity conflict — this vacuum is already registered " +
                             "under different credentials. Remove it on the server, then retry." +
                             outcome.guidance.asSuffix()
-                    is PairOutcome.TimedOut -> _result.value = timedOutText(outcome)
+                    is PairOutcome.TimedOut -> _error.value = timedOutText(outcome)
                 }
                 // The device list only reloads when it opens or is pulled, so without this it keeps
                 // showing "Not paired yet" for a vacuum that has just paired.
                 refreshDeviceList()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 _error.value = describe(e)
             } finally {
@@ -304,6 +317,11 @@ fun AddVacuumScreen(onBack: () -> Unit, initialDuid: String? = null) {
     val canStartPairing = !running && !loadingDevices &&
         selectedDuid != null && ssid.isNotBlank() && password.isNotBlank() && timezone.isNotBlank()
 
+    val requestPairing = rememberPairingPermission { denial ->
+        if (denial != null) model.permissionDenied(denial)
+        else if (canStartPairing) model.start(adminPassword.trim(), ssid, password, timezone.trim())
+    }
+
     Scaffold(
         topBar = {
             AppTopBar(
@@ -353,14 +371,7 @@ fun AddVacuumScreen(onBack: () -> Unit, initialDuid: String? = null) {
                     onSsidChange = { ssid = it },
                     onPasswordChange = { password = it },
                     onTimezoneChange = { timezone = it },
-                    onStartPairing = {
-                        model.start(
-                            adminPassword = adminPassword.trim(),
-                            ssid = ssid.trim(),
-                            password = password,
-                            timezone = timezone.trim(),
-                        )
-                    },
+                    onStartPairing = requestPairing,
                 )
 
                 val serverUrl by container.appSettings.serverBaseUrl.collectAsState()
@@ -761,3 +772,8 @@ private fun stepLabel(step: VacuumOnboarder.Step): String = when (step) {
     VacuumOnboarder.Step.AwaitingAck -> "Waiting for the robot to join your network…"
     VacuumOnboarder.Step.Done -> "Pairing completed"
 }
+
+
+/** Run only when the user taps Start pairing, before creating a session on the server. */
+@Composable
+internal expect fun rememberPairingPermission(onResult: (String?) -> Unit): () -> Unit

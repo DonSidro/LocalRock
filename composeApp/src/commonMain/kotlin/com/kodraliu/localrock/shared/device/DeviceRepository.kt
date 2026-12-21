@@ -15,6 +15,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -58,6 +62,19 @@ class DeviceRepository(
     }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     private var probeJob: Job? = null
+    private val homeLock = Mutex()
+    private var generation = 0L
+
+    suspend fun logout() = homeLock.withLock {
+        generation++
+        probeJob?.cancel()
+        neverHeard.refresh(emptyList())
+        _devicesFlow.value = emptyList()
+        _products.value = emptyMap()
+        _home.value = null
+        _reachability.value = emptyMap()
+        authRepository.logout()
+    }
 
     /**
      * Ask every paired robot directly whether it is reachable. Returns at once; verdicts land in
@@ -85,26 +102,37 @@ class DeviceRepository(
                     println("[VacLocal] reachability probe for ${device.duid} could not run: ${e.message}")
                     null
                 }
-                _reachability.update { if (verdict == null) it - device.duid else it + (device.duid to verdict) }
+                val context = currentCoroutineContext()
+                _reachability.update {
+                    context.ensureActive()
+                    if (verdict == null) it - device.duid else it + (device.duid to verdict)
+                }
             }
         }
     }
 
     suspend fun refresh() {
-        if (isDemo()) {
-            publishHome(DemoData.home)
-            return
+        val (ticket, token) = homeLock.withLock {
+            if (isDemo()) {
+                publishHome(DemoData.home)
+                return
+            }
+            generation to (authRepository.token() ?: error("Not logged in"))
         }
-        val token = authRepository.token() ?: error("Not logged in")
         // NOTE: do NOT call /nc/prepare here. It's an onboarding-only ("network config prepare")
         // endpoint; calling it on every refresh made local_roborock_server fabricate a phantom
         // "rr_<id>" runtime-credential device (local_key_source=onboarding_nc) that then showed up
         // as a ghost vacuum in the device list. The result was discarded anyway.
         val detail = deviceApi.getHomeDetail(token)
         val homeId = detail.resolvedHomeId ?: error("Server did not return a home id")
+        homeLock.withLock { if (ticket != generation) return }
         val home = deviceApi.getHome(homeId)
-        publishHome(home)
-        neverHeard.refresh(home.devices)
+        homeLock.withLock {
+            currentCoroutineContext().ensureActive()
+            if (ticket != generation) return
+            publishHome(home)
+            neverHeard.refresh(home.devices)
+        }
     }
 
     private fun publishHome(home: Home) {

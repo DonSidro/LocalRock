@@ -14,6 +14,10 @@ import com.kodraliu.localrock.shared.protocol.gunzip
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -108,14 +112,10 @@ class VacuumSession(
         val topic = topics.subscribeTopic
         mqtt.subscribe(topic)
         subscribedTopic = topic
-        collectorJob = scope.launch {
+        // A fast reply can arrive immediately after the first publish.
+        collectorJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             mqtt.messages.collect { msg ->
-                if (msg.topic == subscribedTopic) {
-                    println("[VacLocal] mqtt in: topic=${msg.topic} bytes=${msg.payload.size}")
-                    handleIncoming(msg.payload)
-                } else {
-                    println("[VacLocal] mqtt in (OTHER topic, ignored): ${msg.topic}")
-                }
+                if (msg.topic == subscribedTopic) handleIncoming(msg.payload)
             }
         }
     }
@@ -228,7 +228,7 @@ class VacuumSession(
             ).requireOk(method)
             return withTimeout(timeoutMs) { blob.await() }
         } finally {
-            mutex.withLock { pendingBlobs.remove(requestId) }
+            withContext(NonCancellable) { mutex.withLock { pendingBlobs.remove(requestId) } }
         }
     }
 
@@ -254,14 +254,13 @@ class VacuumSession(
                     timestamp = ts,
                 )
             )
-            println("[VacLocal] publish method=$method id=$requestId topic=${topics.publishTopic} bytes=${frame.size}")
             mqtt.publish(topics.publishTopic, frame)
             if (firstReplyTimeoutMs != null) {
                 withTimeoutOrNull(firstReplyTimeoutMs) { request.heard.await() } ?: throw RobotSilentException(method)
             }
             return withTimeout(timeoutMs) { request.answer.await() }
         } finally {
-            mutex.withLock { pending.remove(requestId) }
+            withContext(NonCancellable) { mutex.withLock { pending.remove(requestId) } }
         }
     }
 
@@ -274,7 +273,6 @@ class VacuumSession(
         val wanted = topics.subscribeTopic
         val current = subscribedTopic
         if (wanted == current) return
-        println("[VacLocal] session topics changed — resubscribing to $wanted")
         if (current != null) runCatching { mqtt.unsubscribe(current) }
         mqtt.subscribe(wanted)
         subscribedTopic = wanted
@@ -365,9 +363,13 @@ class VacuumSession(
             mqtt.publish(topics.publishTopic, frame)
             return withTimeout(timeoutMs) { deferred.await() }
         } finally {
-            mutex.withLock {
-                pendingMap = null
-                pendingMapId = null
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    if (pendingMap === deferred) {
+                        pendingMap = null
+                        pendingMapId = null
+                    }
+                }
             }
         }
     }
@@ -379,7 +381,6 @@ class VacuumSession(
             println("[VacLocal] decode failed")
             return
         }
-        println("[VacLocal] decoded ${msgs.size} msg(s)")
         for (m in msgs) {
             runCatching {
                 val resp = V1Envelope.decodeResponse(m.payload)
@@ -394,8 +395,6 @@ class VacuumSession(
                         request?.answer?.complete(resp)
                     }
                 }
-                // Responses can contain camera credentials or SDP, including unsolicited/late replies.
-                println("[VacLocal] rpc response id=${resp.id} error=${resp.error != null}")
             }
             val dps = V1Envelope.decodeDpsPush(m.payload)
             if (dps != null) {
@@ -531,4 +530,14 @@ internal fun V1Response.isProvisionalRetry(): Boolean {
     val r = result as? kotlinx.serialization.json.JsonArray ?: return false
     val only = r.singleOrNull() as? kotlinx.serialization.json.JsonPrimitive ?: return false
     return only.isString && only.content == "retry"
+}
+
+/** A session emits cumulative snapshots. Only new fields may override a newer status poll. */
+internal fun Flow<Map<Int, JsonElement>>.changedFields(): Flow<Map<Int, JsonElement>> = flow {
+    var previous = emptyMap<Int, JsonElement>()
+    collect { snapshot ->
+        val changes = snapshot.filter { (key, value) -> previous[key] != value }
+        previous = snapshot
+        if (changes.isNotEmpty()) emit(changes)
+    }
 }

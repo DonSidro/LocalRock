@@ -203,7 +203,7 @@ fun DeviceListScreen(
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
             title = { Text("Sign out?") },
-            text = { Text("You'll need to log in again with an email code to control your vacuums.") },
+            text = { Text("This clears saved pairing passwords and camera PINs from this app. You’ll need an email code to sign in again.") },
             confirmButton = {
                 TextButton(onClick = { showLogoutDialog = false; viewModel.logout() }) {
                     Text("Sign out", color = MaterialTheme.colorScheme.error)

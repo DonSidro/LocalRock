@@ -217,4 +217,13 @@ class MapGeometryTest {
         assertNull(roomAtLabel(Offset(300f, 300f), labels))
         assertNull(roomAtLabel(Offset(120f, 110f), emptyList()))
     }
+
+    @Test
+    fun a_pin_stays_on_the_same_robot_coordinate_after_a_resize() {
+        val target = map.canvasToMm(Offset(130f, 245f), 439f, 516f)
+        val marker = map.mmToCanvas(target.first, target.second, 878f, 1032f)
+        assertEquals(Offset(260f, 490f), marker)
+        assertEquals(target, map.canvasToMm(marker, 878f, 1032f))
+        assertFalse(map.viewportIdentity(1) == map.viewportIdentity(2))
+    }
 }

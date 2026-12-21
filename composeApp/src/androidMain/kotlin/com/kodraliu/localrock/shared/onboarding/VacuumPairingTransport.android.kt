@@ -76,6 +76,7 @@ actual class VacuumPairingTransport internal constructor(private val context: Co
     }
 
     actual suspend fun joinedSsid(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val network = networkRef.get() ?: return null
         val info = cm.getNetworkCapabilities(network)?.transportInfo as? WifiInfo ?: return null
         val name = info.ssid?.trim('"')
@@ -144,4 +145,4 @@ actual fun createVacuumPairingTransport(): VacuumPairingTransport {
     return VacuumPairingTransport(ctx)
 }
 
-actual val vacuumPairingSupported: Boolean = true
+actual val vacuumPairingSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q

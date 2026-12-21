@@ -4,6 +4,11 @@ import com.kodraliu.localrock.shared.demo.DemoData
 import com.kodraliu.localrock.shared.http.ProdJson
 import com.kodraliu.localrock.shared.model.UserData
 import com.kodraliu.localrock.shared.settings.AppSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +18,9 @@ class AuthRepository(
     private val loginApi: LoginApi,
 ) {
 
+    // Only the commit is serialized. A slow server must never delay sign-out.
+    private val sessionLock = Mutex()
+    private var generation = 0L
     private val _userData = MutableStateFlow(loadFromDisk())
     val userData: StateFlow<UserData?> = _userData.asStateFlow()
 
@@ -22,10 +30,15 @@ class AuthRepository(
     }
 
     suspend fun login(email: String, code: String): UserData {
+        val ticket = sessionLock.withLock { ++generation }
         val data = loginApi.login(email, code)
-        settings.writeUserDataJson(ProdJson.encodeToString(data))
-        settings.writeLoginCredentials(email, code)
-        _userData.value = data
+        sessionLock.withLock {
+            currentCoroutineContext().ensureActive()
+            if (generation != ticket || settings.demoMode.value) throw CancellationException("Session changed")
+            settings.writeUserDataJson(ProdJson.encodeToString(data))
+            settings.writeLoginCredentials(email, code)
+            _userData.value = data
+        }
         return data
     }
 
@@ -41,21 +54,29 @@ class AuthRepository(
      * fall back to asking the user.
      */
     suspend fun reLogin(): UserData? {
-        val (email, code) = settings.readLoginCredentials() ?: return null
+        val (ticket, credentials) = sessionLock.withLock {
+            generation to (settings.readLoginCredentials() ?: return null)
+        }
         return try {
-            login(email, code)
+            val fresh = loginApi.login(credentials.first, credentials.second)
+            sessionLock.withLock {
+                currentCoroutineContext().ensureActive()
+                if (ticket != generation || settings.readLoginCredentials() != credentials) return null
+                settings.writeUserDataJson(ProdJson.encodeToString(fresh))
+                _userData.value = fresh
+                fresh
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: LoginException) {
-            if (!e.isCredentialsRejected) {
-                println("[VacLocal] silent re-login failed: ${e.message}")
-            } else {
-                // The stored credentials are no longer valid — drop them so we stop retrying.
-                println("[VacLocal] silent re-login rejected: ${e.message}")
-                settings.writeLoginCredentials(null, null)
+            if (e.isCredentialsRejected) sessionLock.withLock {
+                if (ticket == generation && settings.readLoginCredentials() == credentials) {
+                    settings.writeLoginCredentials(null, null)
+                }
             }
             null
-        } catch (e: Throwable) {
-            // Network trouble: keep the credentials, this is worth retrying later.
-            println("[VacLocal] silent re-login failed: ${e::class.simpleName}: ${e.message}")
+        } catch (e: Exception) {
+            // A temporary connection failure must leave the saved credentials intact.
             null
         }
     }
@@ -72,7 +93,9 @@ class AuthRepository(
         _userData.value = data
     }
 
-    fun logout() {
+    suspend fun logout() = sessionLock.withLock {
+        generation++
+        settings.clearHousehold()
         settings.writeUserDataJson(null)
         settings.writeLoginCredentials(null, null)
         settings.setDemoMode(false)
