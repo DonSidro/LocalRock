@@ -24,6 +24,10 @@ model list. Both entries also require a build with WebRTC enabled.
 | [Saros 10](https://ca.roborock.com/pages/roborock-saros-10) | `roborock.vacuum.a147` | Video testing opt-in |
 | [Saros 10R](https://support.roborock.com/hc/en-us/articles/43407368729497-Does-Saros-10R-support-obstacle-avoidance-and-video-call-features) | `roborock.vacuum.a144` | Video testing opt-in |
 | Qrevo Curv 2 Flow | `roborock.vacuum.a245` | Video testing opt-in; video has been seen working on one robot with the local server |
+| [Qrevo EdgeT](https://github.com/DonSidro/LocalRock/issues/179) | `roborock.vacuum.a197` | Video testing opt-in, based on a local server report |
+| [Saros 10R Complete (EU)](https://github.com/DonSidro/LocalRock/issues/182) | `roborock.vacuum.a232` | Video testing opt-in, based on a local server report |
+| [Saros 20 Flow Complete](https://github.com/DonSidro/LocalRock/issues/200) | `roborock.vacuum.a307` | Video testing opt-in, based on a local server report |
+| [Qrevo Edge 2 Flow](https://github.com/DonSidro/LocalRock/issues/175) | `roborock.vacuum.a328` | Video testing opt-in, based on a local server report |
 
 This is a conservative list of recognized IDs, not a complete catalog of every
 Roborock regional variant or newer model. Unknown IDs remain hidden. A camera or

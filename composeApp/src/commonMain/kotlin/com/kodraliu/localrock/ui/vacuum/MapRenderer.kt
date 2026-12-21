@@ -295,7 +295,7 @@ fun ParsedMap.contentBoundsNorm(floorPlan: Boolean = true): MapContentBounds {
         val drawY = height - 1 - y
         for (x in 0 until width) {
             val gv = grid[rowOff + x].toInt() and 0xff
-            if (gv != 127 && gv != 128) continue
+            if (gv == 0) continue
             if (erasedCells?.get(rowOff + x) == true) continue
             if (x < minX) minX = x
             if (x > maxX) maxX = x
@@ -346,11 +346,36 @@ internal fun ParsedMap.floorPlanShapes(floorPlan: Boolean = true): List<FloorPla
     return if (floorPlanFitsGrid(shapes, grid, width, height)) shapes else emptyList()
 }
 
+/** A wall separates scanned floor on opposite sides. Stop at unknown or erased cells.
+ * Bound the search to six cells (30 cm) so it cannot follow a long perimeter around a room.
+ */
+internal fun ParsedMap.isInteriorWall(x: Int, y: Int): Boolean {
+    val index = y * width + x
+    val erased = erasedCells
+    if (grid[index].toInt() != 127 || erased?.get(index) == true) return false
+    fun floorBeyond(step: Int, available: Int): Boolean {
+        var i = index
+        repeat(minOf(6, available)) {
+            i += step
+            if (erased?.get(i) == true) return false
+            when (grid[i].toInt()) {
+                0 -> return false
+                127 -> Unit
+                else -> return true
+            }
+        }
+        return false
+    }
+    return (floorBeyond(-1, x) && floorBeyond(1, width - x - 1)) ||
+        (floorBeyond(-width, y) && floorBeyond(width, height - y - 1))
+}
+
 private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, shapes: List<FloorPlanShape>, strokes: Boolean = true) {
     // The cells are masked by a rounded outline of the plan, so its edges are smooth rather than
     // stair steps. The mask is a path drawn over them, which anti-aliases where a clip would not.
     canvas.saveLayer(Rect(0f, 0f, map.width.toFloat(), map.height.toFloat()), Paint())
     val floorPaint = Paint().apply { color = palette.floor }
+    val wallPaint = Paint().apply { color = palette.wall }
     val roomPaint = Paint()
     val patterns = HashMap<Int, FloorPattern>()
     val slots = roomColorSlots(map, palette.rooms.size)
@@ -402,10 +427,13 @@ private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, shape
         for (x in 0 until w) {
             if (erased?.get(rowOff + x) == true) continue
             val gv = grid[rowOff + x].toInt() and 0xff
-            val paint = when (gv) {
-                127, 128 -> {
+            val paint = when {
+                gv == 0 -> continue
+                // Preserve measured walls inside a room even when a polygon spans a mirror reflection.
+                gv == 127 && map.isInteriorWall(x, y) -> wallPaint
+                gv == 127 || gv == 128 -> {
                     if (raw != null) {
-                        // The flat map has no dark wall cells: a wall is painted as the room it belongs to.
+                        // The outer wall is filled up to the smooth perimeter.
                         val roomId = if (gv == 127) (flatWallRoom(grid, raw, w, h, x, y) ?: continue) else (raw[rowOff + x].toInt() ushr 3) and 0x1f
                         if (roomId in zoned) continue
                         val base = palette.rooms[slots[roomId] ?: 0]
@@ -415,9 +443,13 @@ private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, shape
                         val floor = if (pattern == FloorPattern.NONE) base else shaded(base, textureShade(pattern, x, y))
                         roomPaint.color = if (carpet != null && (carpet[rowOff + x].toInt() and 1) == 1) shaded(floor, carpetShade(x, y)) else floor
                         roomPaint
-                    } else if (gv == 127) continue else floorPaint
+                    } else if (gv == 127) wallPaint else floorPaint
                 }
-                else -> continue
+                // B01 stores room IDs directly in the floor grid.
+                else -> {
+                    roomPaint.color = palette.rooms[slots[gv] ?: 0]
+                    roomPaint
+                }
             }
             canvas.drawRect(
                 Rect(left = x.toFloat(), top = drawY, right = (x + 1).toFloat(), bottom = drawY + 1f),

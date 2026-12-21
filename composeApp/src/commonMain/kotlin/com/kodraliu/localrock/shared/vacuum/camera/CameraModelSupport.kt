@@ -26,6 +26,10 @@ private val experimentalVideoModels = setOf(
     "roborock.vacuum.a144", // Saros 10R
     "roborock.vacuum.a245", // Qrevo Curv 2 Flow
     "roborock.vacuum.a185", // Qrevo CurvX
+    "roborock.vacuum.a197", // Qrevo EdgeT (#179)
+    "roborock.vacuum.a232", // Saros 10R Complete (EU) (#182)
+    "roborock.vacuum.a307", // Saros 20 Flow Complete (#200)
+    "roborock.vacuum.a328", // Qrevo Edge 2 Flow (#175)
 )
 
 fun cameraModelSupport(model: String?): CameraModelSupport = when (model) {
