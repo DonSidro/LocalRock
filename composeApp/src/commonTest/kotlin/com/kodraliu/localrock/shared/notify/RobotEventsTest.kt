@@ -161,6 +161,23 @@ class RobotEventsTest {
     }
 
     @Test
+    fun maintenance_text() {
+        assertEquals(
+            RobotNotification("d1", "S8", "Maintenance due: filter, sensors", alert = false, upkeep = true),
+            RobotEvent.PartsDue(listOf(WearPart.FILTER, WearPart.SENSORS)).toNotification("d1", "S8"),
+        )
+    }
+
+    @Test
+    fun only_the_same_kind_from_the_same_robot_replaces_a_notification() {
+        val stuck = RobotEvent.Error(8).toNotification("d1", "S8")
+        val finished = RobotEvent.CleanFinished(null, null).toNotification("d1", "S8")
+        val worn = RobotEvent.PartsDue(listOf(WearPart.FILTER)).toNotification("d1", "S8")
+        assertEquals(4, setOf(stuck.slot, finished.slot, worn.slot, worn.copy(duid = "d2").slot).size)
+        assertEquals(stuck.slot, RobotEvent.DockAlert(DockErrorCodes.WATER_EMPTY).toNotification("d1", "S8").slot)
+    }
+
+    @Test
     fun a_problem_already_there_when_watching_starts_is_current() {
         assertEquals(
             RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY),
