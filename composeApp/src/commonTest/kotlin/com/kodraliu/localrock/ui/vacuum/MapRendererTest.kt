@@ -5,6 +5,7 @@ import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class MapRendererTest {
 
@@ -54,5 +55,42 @@ class MapRendererTest {
         assertEquals(2, supersampleFor(mapOf(1000, 10)))
         assertEquals(1, supersampleFor(mapOf(2400, 4)))
         assertEquals(1, supersampleFor(mapOf(5000, 2)))
+    }
+
+    @Test
+    fun interior_walls_separate_scanned_floor_even_with_the_same_room_id() {
+        val floor = 128.toByte()
+        val map = mapOf(6, 1).copy(grid = byteArrayOf(127, floor, 127, 127, floor, 127))
+        assertFalse(map.isInteriorWall(0, 0))
+        assertTrue(map.isInteriorWall(2, 0))
+        assertTrue(map.isInteriorWall(3, 0))
+        assertFalse(map.isInteriorWall(5, 0))
+        val vertical = map.copy(width = 1, height = 6)
+        assertTrue(vertical.isInteriorWall(0, 2))
+        assertFalse(map.copy(grid = byteArrayOf(0, floor, 127, 0, floor, 0)).isInteriorWall(2, 0))
+    }
+
+    @Test
+    fun only_wall_pieces_of_40_cm_or_more_are_drawn() {
+        fun wallRow(cells: Int) = mapOf(cells + 2, 3).let { map ->
+            val grid = ByteArray(map.grid.size) { 128.toByte() }
+            for (x in 1..cells) grid[map.width + x] = 127
+            map.copy(grid = grid)
+        }
+        assertEquals(0, wallRow(7).wallLines().count { it })
+        assertEquals(8, wallRow(8).wallLines().count { it })
+        // The legacy grid leaves walls at the edge of the map to the outline.
+        val edge = wallRow(8).copy(height = 2, grid = wallRow(8).grid.copyOfRange(0, 20), originalGrid = ByteArray(20))
+        assertEquals(0, edge.wallLines().count { it })
+    }
+
+    @Test
+    fun b01_room_cells_participate_in_framing_and_outlines() {
+        val map = mapOf(5, 1).copy(grid = byteArrayOf(0, 2, 2, 2, 0))
+        assertEquals(3, map.floorCells)
+        val bounds = map.contentBoundsNorm()
+        assertEquals(0.2f, bounds.left)
+        assertEquals(0.8f, bounds.right)
+        assertTrue(mapOutlineLoops(map).isNotEmpty())
     }
 }
