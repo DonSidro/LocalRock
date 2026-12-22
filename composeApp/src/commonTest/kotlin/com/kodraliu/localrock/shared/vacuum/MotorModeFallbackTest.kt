@@ -41,4 +41,15 @@ class MotorModeFallbackTest {
             encodeCleanMotorModeParams(103, 235, 300).toString(),
         )
     }
+
+    @Test
+    fun max_plus_fallback_encodes_108_in_vacuum_only_mode() {
+        val modes = motorModesForFallback(-10005, VacuumFanPower.MAX, WaterBoxMode.OFF, MopRoute.STANDARD)
+            ?.copy(fanPower = VacuumFanPower.MAX_PLUS)
+        assertEquals(MotorModes(108, 200, 300), modes)
+        assertEquals(
+            """[{"fan_power":108,"water_box_mode":200,"mop_mode":300}]""",
+            encodeCleanMotorModeParams(modes!!.fanPower, modes.waterBoxMode, modes.mopMode).toString(),
+        )
+    }
 }
