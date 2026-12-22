@@ -87,7 +87,7 @@ The app implements the Roborock protocol (Hawk‑signed REST + MQTT‑over‑TLS
 
 - **Live map** — real‑time robot map with zoom/pan, coloured rooms with their floor types, room names you can tap to select, cleaning path, obstacles with their names and photos, no‑go zones, walls and carpets
 - **Rotate and 3D** — turn the flat map in quarter turns, or switch to a 3D view you can turn and tilt
-- **Full cleaning control** — start / pause / stop / dock, room and zone cleaning; drawn zones can be moved, resized and deleted
+- **Full cleaning control** — start / pause / stop / dock, room and zone cleaning; drawn zones can be moved, resized and deleted, and cleaned up to three times
 - **Cleaning modes** — Vac & Mop, Mop or Vacuum, with suction power, water flow, route and cleaning count; **SmartPlan** and **vacuum then mop** on robots that support them
 - **Per‑room settings** — give each room its own suction, water and route for one run
 - **Room cleaning** — pick rooms in the order they should be cleaned, with real names pulled from your home data, and set a default cleaning order for a full clean
