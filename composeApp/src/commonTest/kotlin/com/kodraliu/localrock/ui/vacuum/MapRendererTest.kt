@@ -71,6 +71,20 @@ class MapRendererTest {
     }
 
     @Test
+    fun only_wall_pieces_of_40_cm_or_more_are_drawn() {
+        fun wallRow(cells: Int) = mapOf(cells + 2, 3).let { map ->
+            val grid = ByteArray(map.grid.size) { 128.toByte() }
+            for (x in 1..cells) grid[map.width + x] = 127
+            map.copy(grid = grid)
+        }
+        assertEquals(0, wallRow(7).wallLines().count { it })
+        assertEquals(8, wallRow(8).wallLines().count { it })
+        // The legacy grid leaves walls at the edge of the map to the outline.
+        val edge = wallRow(8).copy(height = 2, grid = wallRow(8).grid.copyOfRange(0, 20), originalGrid = ByteArray(20))
+        assertEquals(0, edge.wallLines().count { it })
+    }
+
+    @Test
     fun b01_room_cells_participate_in_framing_and_outlines() {
         val map = mapOf(5, 1).copy(grid = byteArrayOf(0, 2, 2, 2, 0))
         assertEquals(3, map.floorCells)

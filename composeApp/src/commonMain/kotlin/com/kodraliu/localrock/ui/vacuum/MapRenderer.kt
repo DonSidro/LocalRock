@@ -365,12 +365,50 @@ internal fun ParsedMap.isInteriorWall(x: Int, y: Int): Boolean {
         (floorBeyond(-width, y) && floorBeyond(width, height - y - 1))
 }
 
+/** Mid grey, readable on every room colour in both themes; [MapPalette.wall] is near-black in the dark one. */
+private val MAP_WALL_COLOR = Color(0xFF6B7276)
+
+/** Shorter runs are chair legs and other clutter: 8 cells are 40 cm. */
+private const val MIN_WALL_CELLS = 8
+
+/**
+ * One flag per cell, true for the walls worth drawing: connected pieces at least [MIN_WALL_CELLS]
+ * long. Legacy maps get their outer edge from the outline, so only walls between floor count there.
+ */
+internal fun ParsedMap.wallLines(): BooleanArray {
+    val left = BooleanArray(width * height) { i ->
+        grid[i].toInt() == 127 && (originalGrid == null || isInteriorWall(i % width, i / width))
+    }
+    val lines = BooleanArray(left.size)
+    for (start in left.indices) {
+        if (!left[start]) continue
+        left[start] = false
+        val piece = mutableListOf(start)
+        var next = 0
+        while (next < piece.size) {
+            val x = piece[next] % width
+            val y = piece[next++] / width
+            for (ny in maxOf(0, y - 1)..minOf(height - 1, y + 1)) for (nx in maxOf(0, x - 1)..minOf(width - 1, x + 1)) {
+                val i = ny * width + nx
+                if (left[i]) {
+                    left[i] = false
+                    piece += i
+                }
+            }
+        }
+        val longest = maxOf(piece.maxOf { it % width } - piece.minOf { it % width }, piece.maxOf { it / width } - piece.minOf { it / width }) + 1
+        if (longest >= MIN_WALL_CELLS) for (i in piece) lines[i] = true
+    }
+    return lines
+}
+
 private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, floorPlan: Boolean = true, strokes: Boolean = true) {
     // The cells are masked by a rounded outline of the plan, so its edges are smooth rather than
     // stair steps. The mask is a path drawn over them, which anti-aliases where a clip would not.
     canvas.saveLayer(Rect(0f, 0f, map.width.toFloat(), map.height.toFloat()), Paint())
     val floorPaint = Paint().apply { color = palette.floor }
-    val wallPaint = Paint().apply { color = palette.wall }
+    val wallPaint = Paint().apply { color = MAP_WALL_COLOR }
+    val walls = map.wallLines()
     val roomPaint = Paint()
     val patterns = HashMap<Int, FloorPattern>()
     val slots = roomColorSlots(map, palette.rooms.size)
@@ -426,7 +464,7 @@ private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, floor
             val paint = when {
                 gv == 0 -> continue
                 // Preserve measured walls inside a room even when a polygon spans a mirror reflection.
-                gv == 127 && map.isInteriorWall(x, y) -> wallPaint
+                walls[rowOff + x] -> wallPaint
                 gv == 127 || gv == 128 -> {
                     if (raw != null) {
                         // The outer wall is filled up to the smooth perimeter.
@@ -439,7 +477,7 @@ private fun drawFloor(canvas: Canvas, map: ParsedMap, palette: MapPalette, floor
                         val floor = if (pattern == FloorPattern.NONE) base else shaded(base, textureShade(pattern, x, y))
                         roomPaint.color = if (carpet != null && (carpet[rowOff + x].toInt() and 1) == 1) shaded(floor, carpetShade(x, y)) else floor
                         roomPaint
-                    } else if (gv == 127) wallPaint else floorPaint
+                    } else floorPaint
                 }
                 // B01 stores room IDs directly in the floor grid.
                 else -> {
