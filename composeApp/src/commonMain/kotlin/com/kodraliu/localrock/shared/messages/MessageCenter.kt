@@ -60,9 +60,17 @@ class MessageCenter {
         _banners.update { list -> list.filterNot { it.key == key } }
     }
 
+    /** Drops every banner about a robot, for when the user signs out. */
+    fun dismissRobotBanners() {
+        _banners.update { list -> list.filter { it.openDuid == null } }
+    }
+
     companion object {
         const val BANNER_MQTT = "mqtt-connection"
 
         fun robotProblemBanner(duid: String) = "robot-problem-$duid"
+
+        /** Apart from the problem banner, which goes away by itself once the robot is fine again. */
+        fun wornPartsBanner(duid: String) = "worn-parts-$duid"
     }
 }

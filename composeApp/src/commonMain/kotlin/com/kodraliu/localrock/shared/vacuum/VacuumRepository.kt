@@ -604,14 +604,7 @@ class VacuumRepository(
     }
 
     suspend fun fetchConsumableStatus() {
-        val resp = session.getConsumableStatus()
-        val result = resp.result ?: return
-        val obj: JsonObject = when (result) {
-            is JsonArray -> result.firstOrNull()?.jsonObject ?: return
-            is JsonObject -> result
-            else -> return
-        }
-        _consumableStatus.value = ConsumableJson.decodeFromJsonElement(ConsumableStatus.serializer(), obj)
+        _consumableStatus.value = ConsumableStatus.parse(session.getConsumableStatus().result) ?: return
     }
 
 
