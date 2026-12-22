@@ -62,6 +62,8 @@ import com.kodraliu.localrock.shared.onboarding.OnboardingSession
 import com.kodraliu.localrock.shared.onboarding.VacuumOnboarder
 import com.kodraliu.localrock.shared.onboarding.countryDomainFromIana
 import com.kodraliu.localrock.shared.onboarding.deviceIanaTimezone
+import com.kodraliu.localrock.shared.onboarding.formatOnboardingServerStatus
+import com.kodraliu.localrock.shared.onboarding.onboardingTimedOutText
 import com.kodraliu.localrock.shared.onboarding.posixTzFromIana
 import com.kodraliu.localrock.shared.onboarding.sanitizeStackServer
 import com.kodraliu.localrock.shared.onboarding.supportedIanaTimezones
@@ -91,6 +93,9 @@ private class AddVacuumModel(
     private val _devices = MutableStateFlow<List<OnboardingDevice>>(emptyList())
     val devices: StateFlow<List<OnboardingDevice>> = _devices.asStateFlow()
 
+    private val _devicesLoaded = MutableStateFlow(false)
+    val devicesLoaded: StateFlow<Boolean> = _devicesLoaded.asStateFlow()
+
     private val _selectedDuid = MutableStateFlow<String?>(null)
     val selectedDuid: StateFlow<String?> = _selectedDuid.asStateFlow()
 
@@ -115,12 +120,12 @@ private class AddVacuumModel(
                 adminApi.login(adminPassword)
                 val list = adminApi.listDevices()
                 _devices.value = list
-                if (_selectedDuid.value == null || _selectedDuid.value !in list.map { it.duid }) {
-                    _selectedDuid.value = list.firstOrNull()?.duid
-                }
-                if (list.isEmpty()) {
-                    _error.value = "No vacuums are available for onboarding yet. " +
-                        "Finish the cloud import / fetch-data step on the server first."
+                _devicesLoaded.value = true
+                if (
+                    _selectedDuid.value == null ||
+                    (_selectedDuid.value != NEW_VACUUM_SELECTION && _selectedDuid.value !in list.map { it.duid })
+                ) {
+                    _selectedDuid.value = list.firstOrNull()?.duid ?: NEW_VACUUM_SELECTION
                 }
             } catch (e: Throwable) {
                 _error.value = describe(e)
@@ -130,7 +135,13 @@ private class AddVacuumModel(
         }
     }
 
-    fun start(adminPassword: String, ssid: String, password: String, timezone: String) {
+    fun start(
+        adminPassword: String,
+        ssid: String,
+        password: String,
+        timezone: String,
+        newVacuumName: String = "",
+    ) {
         if (_running.value) return
         val duid = _selectedDuid.value
         scope.launch {
@@ -151,7 +162,11 @@ private class AddVacuumModel(
                 val problems = adminApi.stackProblems()
                 if (problems.isNotEmpty()) error("The server is not ready for a vacuum: " + problems.joinToString("; "))
                 container.appSettings.setWifiCredentials(ssid, password)
-                val session = adminApi.startSession(duid)
+                val session = if (duid == NEW_VACUUM_SELECTION) {
+                    adminApi.startNewVacuumSession(name = newVacuumName)
+                } else {
+                    adminApi.startSession(duid)
+                }
                 val sessionId = session.sessionId
                     ?: error("Server did not return a session id")
 
@@ -179,7 +194,8 @@ private class AddVacuumModel(
                         "The server reported an identity conflict — this vacuum is already registered " +
                             "under different credentials. Remove it on the server, then retry." +
                             outcome.guidance.asSuffix()
-                    is PairOutcome.TimedOut -> _result.value = timedOutText(outcome)
+                    is PairOutcome.TimedOut -> _result.value =
+                        onboardingTimedOutText(outcome.samples, outcome.hasPublicKey, outcome.guidance)
                 }
                 // The device list only reloads when it opens or is pulled, so without this it keeps
                 // showing "Not paired yet" for a vacuum that has just paired.
@@ -210,13 +226,7 @@ private class AddVacuumModel(
             val snap = runCatching { adminApi.getSession(sessionId) }.getOrNull()
             if (snap != null) {
                 last = snap
-                _serverStatus.value = buildString {
-                    append("samples=${snap.querySamples}")
-                    append(" • public key ${if (snap.hasPublicKey) "recovered" else "pending"}")
-                    snap.publicKeyState?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
-                    append(" • ${if (snap.connected) "connected" else "waiting"}")
-                    snap.status?.takeIf { it.isNotBlank() }?.let { append(" • $it") }
-                }
+                _serverStatus.value = formatOnboardingServerStatus(snap)
                 if (snap.status == STATUS_CONFLICT) return PairOutcome.Conflict(snap.guidance)
                 // The server defines success as connected AND the public key recovered. Without the
                 // key the MQTT bridge cannot work, which surfaces later as "paired but no data".
@@ -227,29 +237,9 @@ private class AddVacuumModel(
         return if (last?.connected == true) {
             PairOutcome.ConnectedNoKey(last?.guidance)
         } else {
-            PairOutcome.TimedOut(last?.querySamples ?: 0, last?.hasPublicKey == true, last?.guidance)
+            PairOutcome.TimedOut(last?.totalSamples ?: 0, last?.hasPublicKey == true, last?.guidance)
         }
     }
-
-    /**
-     * What to do next depends on how far the vacuum got. Reports from several models agree that
-     * pairing takes two or three rounds: one or two until the server has the public key, then one
-     * more for the vacuum to connect.
-     */
-    private fun timedOutText(outcome: PairOutcome.TimedOut): String = when {
-        outcome.hasPublicKey ->
-            "The server has the vacuum's public key, but the vacuum is not connected yet. " +
-                "Run Add vacuum once more to finish."
-        outcome.samples > 0 ->
-            "The vacuum reached the server, which does not have its public key yet. " +
-                "That usually takes two or three rounds: run Add vacuum again."
-        else ->
-            "Wi-Fi was sent, but the vacuum hasn't reported to the server within the wait window. " +
-                "Keep it powered near the dock, it can take a few minutes. If it never shows up, check that " +
-                "the vacuum can reach the server from its network. Some older models also reject the " +
-                "server's certificate without any error and need one from another authority " +
-                "(see the server's tested vacuums list)."
-    } + outcome.guidance.asSuffix()
 
     private companion object {
         const val POLL_INTERVAL_MS = 5_000L
@@ -270,6 +260,7 @@ private sealed interface PairOutcome {
 }
 
 private const val CAMERA_NAME_LIMIT = 15
+private const val NEW_VACUUM_SELECTION = "__new__"
 
 private fun String?.asSuffix(): String = this?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
 
@@ -291,12 +282,14 @@ fun AddVacuumScreen(onBack: () -> Unit, initialDuid: String? = null) {
     val running by model.running.collectAsState()
     val loadingDevices by model.loadingDevices.collectAsState()
     val devices by model.devices.collectAsState()
+    val devicesLoaded by model.devicesLoaded.collectAsState()
     val selectedDuid by model.selectedDuid.collectAsState()
     val serverStatus by model.serverStatus.collectAsState()
     val result by model.result.collectAsState()
     val error by model.error.collectAsState()
 
     var adminPassword by remember { mutableStateOf(container.appSettings.adminPassword.value.orEmpty()) }
+    var newVacuumName by remember { mutableStateOf("") }
     var ssid by remember { mutableStateOf(container.appSettings.wifiSsid.value.orEmpty()) }
     var password by remember { mutableStateOf(container.appSettings.wifiPassword.value.orEmpty()) }
     var timezone by remember { mutableStateOf(deviceIanaTimezone()) }
@@ -337,7 +330,10 @@ fun AddVacuumScreen(onBack: () -> Unit, initialDuid: String? = null) {
                     adminPassword = adminPassword,
                     onAdminPasswordChange = { adminPassword = it },
                     devices = devices,
+                    devicesLoaded = devicesLoaded,
                     selectedDuid = selectedDuid,
+                    newVacuumName = newVacuumName,
+                    onNewVacuumNameChange = { newVacuumName = it },
                     loadingDevices = loadingDevices,
                     enabled = !running,
                     onLoadDevices = { model.loadDevices(adminPassword.trim()) },
@@ -359,6 +355,7 @@ fun AddVacuumScreen(onBack: () -> Unit, initialDuid: String? = null) {
                             ssid = ssid.trim(),
                             password = password,
                             timezone = timezone.trim(),
+                            newVacuumName = newVacuumName.trim(),
                         )
                     },
                 )
@@ -569,7 +566,10 @@ private fun ServerVacuumCard(
     adminPassword: String,
     onAdminPasswordChange: (String) -> Unit,
     devices: List<OnboardingDevice>,
+    devicesLoaded: Boolean,
     selectedDuid: String?,
+    newVacuumName: String,
+    onNewVacuumNameChange: (String) -> Unit,
     loadingDevices: Boolean,
     enabled: Boolean,
     onLoadDevices: () -> Unit,
@@ -590,8 +590,8 @@ private fun ServerVacuumCard(
             Text("Server & vacuum", style = MaterialTheme.typography.titleLarge)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(
-                "Sign in to your server's admin panel and pick the vacuum to onboard. " +
-                    "It must already be imported on the server (cloud fetch-data step).",
+                "Sign in to your server's admin panel and pick an imported vacuum, " +
+                    "or choose New vacuum if it has never been on the cloud.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -632,14 +632,20 @@ private fun ServerVacuumCard(
                 Text(if (loadingDevices) "Loading vacuums…" else "Load vacuums")
             }
 
-            if (devices.isNotEmpty()) {
+            if (devicesLoaded) {
+                val isNewVacuum = selectedDuid == NEW_VACUUM_SELECTION
                 val selected = devices.firstOrNull { it.duid == selectedDuid }
+                val selectedLabel = when {
+                    isNewVacuum -> "New vacuum (never on the cloud)"
+                    selected != null -> selected.displayName
+                    else -> "Select a vacuum"
+                }
                 ExposedDropdownMenuBox(
                     expanded = expanded,
                     onExpandedChange = { if (enabled) expanded = !expanded },
                 ) {
                     OutlinedTextField(
-                        value = selected?.displayName ?: "Select a vacuum",
+                        value = selectedLabel,
                         onValueChange = {},
                         readOnly = true,
                         enabled = enabled,
@@ -671,7 +677,34 @@ private fun ServerVacuumCard(
                                 onClick = { onSelectDevice(device.duid); expanded = false },
                             )
                         }
+                        if (devices.isNotEmpty()) HorizontalDivider()
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text("New vacuum")
+                                    Text(
+                                        "Not imported yet / never used with Roborock cloud",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = { onSelectDevice(NEW_VACUUM_SELECTION); expanded = false },
+                        )
                     }
+                }
+                if (isNewVacuum) {
+                    OutlinedTextField(
+                        value = newVacuumName,
+                        onValueChange = onNewVacuumNameChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = enabled,
+                        singleLine = true,
+                        label = { Text("Vacuum name (optional)") },
+                        supportingText = {
+                            Text("Optional name shown in your device list once it connects.")
+                        },
+                    )
                 }
             }
         }
