@@ -342,7 +342,7 @@ fun ParsedMap.roomAtNorm(normX: Float, normY: Float): ParsedMapRoom? {
         return if (roomId > 0) rooms.find { it.id == roomId } else null
     }
 
-    // B01: 0 = outside, 127 = wall, 128 = unassigned floor, 1-126 = segment ID.
+    // B01 as parsed: 0 = outside, 127 = wall, 128 = unassigned floor, 1-126 = segment ID.
     val v = grid[idx].toInt() and 0xff
     if (v == 0 || v == 127) return null
     if (v != 128) rooms.find { it.id == v }?.let { return it }
@@ -397,7 +397,14 @@ fun parseB01Map(bytes: ByteArray): ParsedMap {
     if (data.mapData.size < expected) {
         throw MapParseException("B01 map grid is ${data.mapData.size} bytes, expected at least $expected for ${width}×${height}")
     }
-    val grid = if (data.mapData.size.toLong() == expected) data.mapData else data.mapData.copyOfRange(0, expected.toInt())
+    // The robot sends 127 for floor and 128 for walls, the other way round from the legacy grid the app draws.
+    val grid = ByteArray(expected.toInt()) { i ->
+        when (val v = data.mapData[i].toInt() and 0xff) {
+            127 -> 128.toByte()
+            128 -> 127.toByte()
+            else -> v.toByte()
+        }
+    }
 
     // Scan raw pixels for segment IDs (values that aren't outside/wall/unassigned-floor).
     // Used as fallback centroid when roomNamePos is absent.
