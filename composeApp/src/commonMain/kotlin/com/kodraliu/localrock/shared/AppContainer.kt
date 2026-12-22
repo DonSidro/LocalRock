@@ -41,7 +41,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -363,6 +365,11 @@ class AppContainer(
     }
 
 
+    private val _foregroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emitted each time the app returns to the foreground so active vacuum screens can refresh at once. */
+    val foregroundEvents: SharedFlow<Unit> = _foregroundEvents
+
     /**
      * Coming back to the foreground used to tear down the MQTT session unconditionally, costing a
      * reconnect and a data gap every time the app was switched away from. Only do it when the link
@@ -377,7 +384,10 @@ class AppContainer(
             return
         }
         val silentMs = mqttClient.millisSinceLastMessage()
-        if (silentMs < FOREGROUND_STALE_MS) return
+        if (silentMs < FOREGROUND_STALE_MS) {
+            _foregroundEvents.tryEmit(Unit)
+            return
+        }
         println("[VacLocal] foreground: link silent ${silentMs}ms — reconnecting")
         mqttClient.forceReconnect()
     }
