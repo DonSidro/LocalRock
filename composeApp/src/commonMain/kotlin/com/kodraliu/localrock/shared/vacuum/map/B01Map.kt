@@ -133,7 +133,7 @@ data class ParsedMap(
     val eraserZones: List<MapZone> = emptyList(),
 ) {
     val furniture: List<MapFurniture> by lazy { furnitureBlocks.flatMap { it.records } }
-    val floorCells: Int by lazy { grid.count { (it.toInt() and 0xff) == 128 } }
+    val floorCells: Int by lazy { grid.count { it.toInt() != 0 && it.toInt() != 127 } }
     val wallCells: Int by lazy { grid.count { (it.toInt() and 0xff) == 127 } }
 
     /** One flag per grid cell, true where an eraser zone covers the cell's centre; null when the map has no eraser zone. */
@@ -393,11 +393,11 @@ fun parseB01Map(bytes: ByteArray): ParsedMap {
     val width = head.sizeX
     val height = head.sizeY
     if (width <= 0 || height <= 0) throw MapParseException("B01 map has zero dimensions ($width × $height)")
-    val expected = width * height
+    val expected = width.toLong() * height
     if (data.mapData.size < expected) {
         throw MapParseException("B01 map grid is ${data.mapData.size} bytes, expected at least $expected for ${width}×${height}")
     }
-    val grid = if (data.mapData.size == expected) data.mapData else data.mapData.copyOfRange(0, expected)
+    val grid = if (data.mapData.size.toLong() == expected) data.mapData else data.mapData.copyOfRange(0, expected.toInt())
 
     // Scan raw pixels for segment IDs (values that aren't outside/wall/unassigned-floor).
     // Used as fallback centroid when roomNamePos is absent.
