@@ -31,6 +31,7 @@ import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.toCleanProgress
 import com.kodraliu.localrock.shared.vacuum.VacuumErrorCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
+import com.kodraliu.localrock.shared.vacuum.isDeepRouteRefusedWhileVacuuming
 import com.kodraliu.localrock.shared.vacuum.isDeepRouteSupported
 import com.kodraliu.localrock.shared.vacuum.isMatterSupported
 import com.kodraliu.localrock.shared.vacuum.isPetSearchSupported
@@ -118,6 +119,7 @@ class VacuumViewModel(
         .map { newFeatureBit(it, 108) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, newFeatureBit(serverFeatureSet, 108))
     val supportsDeepRoute: Boolean = isDeepRouteSupported(modelName)
+    val deepRouteRefusedWhileVacuuming: Boolean = isDeepRouteRefusedWhileVacuuming(modelName)
 
     // The robot's own answer wins; the server's record is the fallback until it has replied.
     val supportsSmartPlan: StateFlow<Boolean> = repository.robotFeatureSet

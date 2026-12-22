@@ -104,16 +104,29 @@ class RoomCleanModesTest {
         )
         assertEquals(
             listOf(
-                RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300),
-                RoomCleanMode(segment = 2, fanPower = 102, waterBoxMode = 201, mopMode = 300),
+                RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300, reportsRepeatSeq = true),
+                RoomCleanMode(segment = 2, fanPower = 102, waterBoxMode = 201, mopMode = 300, reportsRepeatSeq = true),
             ),
             parseCustomizeCleanMode(answer),
         )
     }
 
     @Test
+    fun repeat_and_seq_type_go_out_when_the_robot_reported_them() {
+        // A room set back to ×1 and Vac & Mop still carries both keys, so the robot gets the
+        // reverted value instead of keeping ×2.
+        val modes = listOf(
+            RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300, reportsRepeatSeq = true),
+        )
+        assertEquals(
+            """[{"fan_power":103,"mop_mode":300,"segment":1,"water_box_mode":202,"repeat":1,"seq_type":0}]""",
+            customizeCleanModeData(modes).toString(),
+        )
+    }
+
+    @Test
     fun a_round_trip_keeps_repeat_and_seq_type() {
-        val modes = listOf(RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300, repeat = 2, seqType = 1))
+        val modes = listOf(RoomCleanMode(segment = 1, fanPower = 103, waterBoxMode = 202, mopMode = 300, repeat = 2, seqType = 1, reportsRepeatSeq = true))
         assertEquals(modes, parseCustomizeCleanMode(customizeCleanModeData(modes)))
     }
 

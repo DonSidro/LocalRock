@@ -485,6 +485,7 @@ fun VacuumDetailScreen(
                     supportsVacuumThenMopRepeat = supportsVacuumThenMopRepeat,
                     supportsCleanEfficiency = supportsCleanEfficiency,
                     supportsDeepRoute = viewModel.supportsDeepRoute,
+                    deepRouteRefusedWhileVacuuming = viewModel.deepRouteRefusedWhileVacuuming,
                     rooms = parsedMap?.rooms ?: emptyList(),
                     roomCleanModes = roomCleanModes,
                     roomModesLoaded = roomModesLoaded,
@@ -1725,6 +1726,7 @@ private fun CleaningModeSheetContent(
     supportsVacuumThenMopRepeat: Boolean,
     supportsCleanEfficiency: Boolean,
     supportsDeepRoute: Boolean,
+    deepRouteRefusedWhileVacuuming: Boolean,
     rooms: List<ParsedMapRoom>,
     roomCleanModes: List<RoomCleanMode>,
     roomModesLoaded: Boolean?,
@@ -1782,7 +1784,7 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, supportsVacuumThenMop, supportsVacuumThenMopRepeat, onSaveRoomModes)
+                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, deepRouteRefusedWhileVacuuming, supportsVacuumThenMop, supportsVacuumThenMopRepeat, onSaveRoomModes)
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1881,6 +1883,7 @@ private fun RoomCleanModesEditor(
     stored: List<RoomCleanMode>,
     busy: Boolean,
     supportsDeepRoute: Boolean,
+    deepRouteRefusedWhileVacuuming: Boolean,
     supportsVacuumThenMop: Boolean,
     supportsVacuumThenMopRepeat: Boolean,
     onSave: (List<RoomCleanMode>) -> Unit,
@@ -1931,7 +1934,7 @@ private fun RoomCleanModesEditor(
                             // A room that stops doing both loses its sequence, and firmware 02.33.88
                             // refuses Deep/Deep+ outside a mop-only room, so it cannot keep one (#174).
                             val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
-                            val route = if (fan != VacuumFanPower.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                            val route = if (deepRouteRefusedWhileVacuuming && fan != VacuumFanPower.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
                             update(mode.copy(fanPower = fan, waterBoxMode = water, seqType = seq, mopMode = route))
                         }
                         ModeOptionSelector("Water flow", WATER_OPTIONS.map { it.second }, WATER_OPTIONS.indexOfFirst { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }, !busy) {
@@ -1940,15 +1943,15 @@ private fun RoomCleanModesEditor(
                             // The route is hidden without water. A Qrevo S Pro (02.33.88) refuses Deep and Deep+ in a
                             // room that vacuums and a Qrevo Curv 2 Flow refuses Deep in any room, so a hidden one
                             // would make the whole save fail.
-                            val route = if (water == WaterBoxMode.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                            val route = if (deepRouteRefusedWhileVacuuming && water == WaterBoxMode.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
                             val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
                             update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route, seqType = seq))
                         }
                         if (mode.waterBoxMode != WaterBoxMode.OFF) {
-                            // Deep routes stay out of reach while the room vacuums or vacuums first:
-                            // 02.33.88 answers them with -10005 unless it is a mop-only room (#174).
+                            // Deep routes stay out of reach while the room vacuums or vacuums first,
+                            // but only on models whose firmware answers them with -10005 (#174).
                             // Start from routeOptions so the supportsDeepRoute filter also applies.
-                            val routes = if (mode.fanPower != VacuumFanPower.OFF || mode.seqType == 1) {
+                            val routes = if (deepRouteRefusedWhileVacuuming && (mode.fanPower != VacuumFanPower.OFF || mode.seqType == 1)) {
                                 routeOptions.filter { it.first !in DEEP_ROUTES }
                             } else routeOptions
                             ModeOptionSelector("Route", routes.map { it.second }, routes.indexOfFirst { it.first == mode.mopMode }, !busy) {
@@ -1959,7 +1962,7 @@ private fun RoomCleanModesEditor(
                             ModeOptionSelector("Cleaning sequence", SEQ_OPTIONS.map { it.second }, SEQ_OPTIONS.indexOfFirst { it.first == mode.seqType }, !busy) {
                                 val seq = SEQ_OPTIONS[it].first
                                 // A vacuum-first room cannot keep a deep route either (#174).
-                                val route = if (seq == 1 && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                                val route = if (deepRouteRefusedWhileVacuuming && seq == 1 && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
                                 update(mode.copy(seqType = seq, mopMode = route))
                             }
                         }
