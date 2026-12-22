@@ -66,10 +66,13 @@ fun ZoneCleanScreen(
 ) {
     val parsedMap by viewModel.repository.parsedMap.collectAsState()
     val busy by viewModel.busy.collectAsState()
+    val status by viewModel.status.collectAsState()
+    val vacuumThenMop = status.cleanSequenceType == 1
     var zones by remember { mutableStateOf<List<ZoneRect>>(emptyList()) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragCurrent by remember { mutableStateOf<Offset?>(null) }
     var sent by remember { mutableStateOf(false) }
+    var passes by remember { mutableStateOf(1) }
     // The zone tapped for editing, and the move or corner drag on it in progress.
     var selected by remember { mutableStateOf<Int?>(null) }
     var edit by remember { mutableStateOf<ZoneDrag?>(null) }
@@ -99,7 +102,7 @@ fun ZoneCleanScreen(
                     }
                     if (zones.isNotEmpty() && !sent) {
                         TextButton(enabled = !busy, onClick = {
-                            val selectedZones = zones
+                            val selectedZones = zones.withPasses(passes, vacuumThenMop)
                             viewModel.run {
                                 it.cleanZones(selectedZones)
                                 sent = true
@@ -325,6 +328,18 @@ fun ZoneCleanScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Shown before a zone is drawn too, so the map does not change size under the finger.
+                if (!vacuumThenMop) {
+                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp)) {
+                        ChipRow(
+                            label = "Passes",
+                            options = listOf(1 to "1", 2 to "2", 3 to "3"),
+                            selected = passes,
+                            onSelect = { if (!busy) { passes = it; sent = false } },
+                        )
                     }
                 }
 
