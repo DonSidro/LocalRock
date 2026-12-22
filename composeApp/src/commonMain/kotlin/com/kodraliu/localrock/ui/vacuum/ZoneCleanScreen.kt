@@ -338,7 +338,7 @@ fun ZoneCleanScreen(
                             label = "Passes",
                             options = listOf(1 to "1", 2 to "2", 3 to "3"),
                             selected = passes,
-                            onSelect = { passes = it; sent = false },
+                            onSelect = { if (!busy) { passes = it; sent = false } },
                         )
                     }
                 }
