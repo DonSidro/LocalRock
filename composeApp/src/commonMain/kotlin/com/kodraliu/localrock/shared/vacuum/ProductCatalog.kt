@@ -50,6 +50,7 @@ object ProductCatalog {
         "roborock.vacuum.a328" to "Roborock Qrevo Edge 2 Flow",
         "roborock.vacuum.a34" to "Roborock Q5",
         "roborock.vacuum.a38" to "Roborock Q7 Max",
+        "roborock.vacuum.a389" to "Roborock Robotic Vacuum Cleaner",
         "roborock.vacuum.a40" to "Roborock Q7",
         "roborock.vacuum.a51" to "Roborock S8",
         "roborock.vacuum.a65" to "Roborock S7 Max Ultra",

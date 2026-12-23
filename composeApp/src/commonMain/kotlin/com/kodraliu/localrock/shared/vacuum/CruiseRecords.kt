@@ -38,20 +38,24 @@ fun parseCleanRecord(result: JsonElement, recordId: Long): CleanRecord? {
                 complete = (element[5] as? JsonPrimitive)?.intOrNull ?: 0,
             )
         }
-        is JsonObject -> CleanRecord(
-            beginEpoch = element["begin"]?.jsonPrimitive?.longOrNull ?: recordId,
-            endEpoch = element["end"]?.jsonPrimitive?.longOrNull ?: 0L,
-            durationSeconds = element["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
-            areaMm2 = element["area"]?.jsonPrimitive?.longOrNull ?: 0L,
-            errorCode = element["error"]?.jsonPrimitive?.intOrNull ?: 0,
-            complete = element["complete"]?.jsonPrimitive?.intOrNull ?: 0,
-            startType = element["start_type"]?.jsonPrimitive?.intOrNull ?: 0,
-            cleanType = element["clean_type"]?.jsonPrimitive?.intOrNull ?: 0,
-            finishReason = element["finish_reason"]?.jsonPrimitive?.intOrNull ?: 0,
-            dustCollected = element["dust_collection_status"]?.jsonPrimitive?.intOrNull == 1,
-            washCount = element["wash_count"]?.jsonPrimitive?.intOrNull ?: 0,
-            cleanedAreaMm2 = element["cleaned_area"]?.jsonPrimitive?.longOrNull,
-        )
+        is JsonObject -> {
+            val dustCount = (element["dust_collection_status"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+            CleanRecord(
+                beginEpoch = element["begin"]?.jsonPrimitive?.longOrNull ?: recordId,
+                endEpoch = element["end"]?.jsonPrimitive?.longOrNull ?: 0L,
+                durationSeconds = element["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
+                areaMm2 = element["area"]?.jsonPrimitive?.longOrNull ?: 0L,
+                errorCode = element["error"]?.jsonPrimitive?.intOrNull ?: 0,
+                complete = element["complete"]?.jsonPrimitive?.intOrNull ?: 0,
+                startType = element["start_type"]?.jsonPrimitive?.intOrNull ?: 0,
+                cleanType = element["clean_type"]?.jsonPrimitive?.intOrNull ?: 0,
+                finishReason = element["finish_reason"]?.jsonPrimitive?.intOrNull ?: 0,
+                dustCollected = dustCount > 0,
+                washCount = element["wash_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                cleanedAreaMm2 = element["cleaned_area"]?.jsonPrimitive?.longOrNull,
+                dustCollectionCount = dustCount,
+            )
+        }
         else -> null
     }
 }
