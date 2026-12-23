@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.kodraliu.localrock.shared.model.Room
 import com.kodraliu.localrock.shared.mqtt.MqttClient
+import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.mqtt.MqttTopics
 import com.kodraliu.localrock.shared.protocol.V1Response
 import com.kodraliu.localrock.shared.protocol.saveDebugBlob
@@ -25,10 +26,13 @@ import com.kodraliu.localrock.shared.vacuum.map.parseB01Map
 import com.kodraliu.localrock.shared.vacuum.map.parseLegacyMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,6 +46,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -213,6 +218,11 @@ class VacuumRepository(
     }
     private var dpsJob: Job? = null
     private var mapPollJob: Job? = null
+    private var reconnectJob: Job? = null
+    @kotlin.concurrent.Volatile
+    private var activeMapPollFetch: Job? = null
+    private val statusPollWake = Channel<Unit>(Channel.CONFLATED)
+    private val mapPollWake = Channel<Unit>(Channel.CONFLATED)
     private var floorSwitchRefreshJob: Job? = null
     private val _floorSwitchLoading = MutableStateFlow(false)
     /** True after a map switch while the robot may still be sending the previous map (#54). */
@@ -234,6 +244,21 @@ class VacuumRepository(
                 _status.update { it.applyDpsPush(dps) }
             }
         }
+        var sawConnected = mqttClient.connected.value
+        var needsRefresh = false
+        reconnectJob = scope.launch {
+            mqttClient.connected.collect { up ->
+                if (up) {
+                    if (needsRefresh) {
+                        needsRefresh = false
+                        requestImmediateRefresh()
+                    }
+                    sawConnected = true
+                } else if (sawConnected) {
+                    needsRefresh = true
+                }
+            }
+        }
         pollJob = scope.launch {
 
             var consecutiveFailures = 0
@@ -241,6 +266,7 @@ class VacuumRepository(
                 // While the link is (re)connecting a request fails at once. Wait for it instead,
                 // so the first status goes out the moment it is up.
                 mqttClient.connected.first { it }
+                statusPollWake.tryReceive()
                 runCatching { session.ensureSubscribed() }
                 runCatching { session.getStatus() }
                     .onSuccess { fresh ->
@@ -273,27 +299,50 @@ class VacuumRepository(
                             consecutiveFailures = 0
                         }
                     }
-                delay(pollIntervalMs)
+                withTimeoutOrNull(pollIntervalMs) { statusPollWake.receive() }
             }
         }
         mapPollJob = scope.launch {
             var loaded = false
             while (isActive) {
                 mqttClient.connected.first { it }
-                runCatching { fetchMap() }
-                    .onSuccess { loaded = true }
-                    .onFailure { println("[VacLocal] fetchMap FAILED: ${it::class.simpleName}: ${it.message}") }
-                // Until a map has arrived, ask again soon: sitting out the idle minute after a
-                // failed first request left the screen without a map for up to two minutes.
-                waitForNextMapPoll(
-                    when {
-                        !loaded -> MAP_RETRY_MS
-                        _status.value.state in ACTIVE_STATES -> MAP_FAST_POLL_MS
-                        else -> MAP_IDLE_POLL_MS
+                mapPollWake.tryReceive()
+                var ok = false
+                var interrupted = false
+                val fetch = launch(start = CoroutineStart.LAZY) {
+                    try {
+                        fetchMap()
+                        loaded = true
+                        ok = true
+                    } catch (e: TimeoutCancellationException) {
+                        println("[VacLocal] fetchMap FAILED: ${e::class.simpleName}: ${e.message}")
+                    } catch (e: CancellationException) {
+                        interrupted = true
+                        throw e
+                    } catch (e: Throwable) {
+                        println("[VacLocal] fetchMap FAILED: ${e::class.simpleName}: ${e.message}")
                     }
-                )
+                }
+                activeMapPollFetch = fetch
+                try {
+                    fetch.start()
+                    fetch.join()
+                } finally {
+                    if (activeMapPollFetch === fetch) activeMapPollFetch = null
+                }
+                waitForNextMapPoll(loaded = loaded, lastFailed = !ok && !interrupted)
             }
         }
+    }
+
+    /**
+     * Cut the current status and map poll waits short so returning to the foreground or recovering
+     * from an MQTT drop updates the screen at once instead of sitting out the idle 60s window.
+     */
+    fun requestImmediateRefresh() {
+        if (demo) return
+        statusPollWake.trySend(Unit)
+        mapPollWake.trySend(Unit)
     }
 
 
@@ -309,18 +358,41 @@ class VacuumRepository(
         liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
     }
 
-    private suspend fun waitForNextMapPoll(normalMs: Long) {
+    private suspend fun waitForNextMapPoll(loaded: Boolean, lastFailed: Boolean) {
+        val startedActive = _status.value.state in ACTIVE_STATES
         var waited = 0L
         while (true) {
-            val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
+            if (mapPollWake.tryReceive().isSuccess) break
+            val active = _status.value.state in ACTIVE_STATES
+            // A robot that started cleaning while this loop was sleeping out the idle minute
+            // should get a live map right away.
+            if (!startedActive && active) break
+            val normalMs = mapPollNormalIntervalMs(loaded = loaded, lastFailed = lastFailed, active = active)
+            val live = liveMapViewers > 0 && active
             if (waited >= mapPollIntervalMs(live, normalMs)) break
-            delay(250)
+            if (withTimeoutOrNull(250) { mapPollWake.receive() } != null) break
             waited += 250
         }
     }
 
     suspend fun forceReconnect() {
         runCatching { mqttClient.forceReconnect() }
+    }
+
+    /**
+     * Tear down a wedged connection (or cut reconnect backoff short) and wait for the new link.
+     * Waits briefly for the supervisor to notice the teardown so callers don't observe the old
+     * `connected == true` state before the fresh socket is up.
+     */
+    suspend fun reconnectAndAwait(timeoutMs: Long = 10_000L): Boolean {
+        if (demo) return true
+        if (mqttClient.connected.value) {
+            runCatching { mqttClient.forceReconnect() }
+            withTimeoutOrNull(RECONNECT_DROP_WAIT_MS) { mqttClient.connected.first { !it } }
+        } else {
+            mqttClient.retryNow()
+        }
+        return withTimeoutOrNull(timeoutMs) { mqttClient.connected.first { it } } != null
     }
 
 
@@ -333,8 +405,10 @@ class VacuumRepository(
     }
 
     fun detach() {
+        reconnectJob?.cancel(); reconnectJob = null
         pollJob?.cancel(); pollJob = null
         dpsJob?.cancel(); dpsJob = null
+        activeMapPollFetch?.cancel(); activeMapPollFetch = null
         mapPollJob?.cancel(); mapPollJob = null
         floorSwitchRefreshJob?.cancel(); floorSwitchRefreshJob = null
         floorSwitchGeneration++
@@ -530,14 +604,7 @@ class VacuumRepository(
     }
 
     suspend fun fetchConsumableStatus() {
-        val resp = session.getConsumableStatus()
-        val result = resp.result ?: return
-        val obj: JsonObject = when (result) {
-            is JsonArray -> result.firstOrNull()?.jsonObject ?: return
-            is JsonObject -> result
-            else -> return
-        }
-        _consumableStatus.value = ConsumableJson.decodeFromJsonElement(ConsumableStatus.serializer(), obj)
+        _consumableStatus.value = ConsumableStatus.parse(session.getConsumableStatus().result) ?: return
     }
 
 
@@ -1767,7 +1834,21 @@ class VacuumRepository(
      * Serialised because the poll loop and the user's refresh button both call this, and
      * [VacuumSession] tracks a single outstanding map request — two at once orphaned the first.
      */
-    suspend fun fetchMap(): MapResponse = mapFetchMutex.withLock { fetchMapLocked() }
+    suspend fun fetchMap(timeoutMs: Long = MAP_FETCH_TIMEOUT_MS): MapResponse =
+        mapFetchMutex.withLock { fetchMapLocked(timeoutMs) }
+
+    /**
+     * Explicit user refresh: cancels any in-flight background poll fetch so a stale poll on a
+     * half-open socket cannot block the refresh button behind [mapFetchMutex] for a full timeout.
+     */
+    suspend fun refreshMapNow(timeoutMs: Long = MANUAL_MAP_TIMEOUT_MS): MapResponse {
+        mapPollWake.tryReceive()
+        activeMapPollFetch?.let { pollFetch ->
+            pollFetch.cancel()
+            pollFetch.join()
+        }
+        return fetchMap(timeoutMs)
+    }
 
     /**
      * A saved map, or with [backup] its on-robot backup, for showing in the map list. It takes its
@@ -1805,7 +1886,7 @@ class VacuumRepository(
         }
     }
 
-    private suspend fun fetchMapLocked(): MapResponse {
+    private suspend fun fetchMapLocked(timeoutMs: Long = MAP_FETCH_TIMEOUT_MS): MapResponse {
         if (demo) {
             _mapStatus.value = "Demo mode — live map unavailable"
             return MapResponse(requestId = 0, data = ByteArray(0))
@@ -1813,7 +1894,8 @@ class VacuumRepository(
         _mapStatus.value = "requesting…"
         val sd = createSecurityData(rriotKeyProvider())
         try {
-            val resp = session.fetchMap(sd, timeoutMs = 60_000L)
+            runCatching { session.ensureSubscribed() }
+            val resp = session.fetchMap(sd, timeoutMs = timeoutMs)
             _mapBytes.value = resp.data
             val sizeKb = resp.data.size / 1024
             // Try B01 first (Q-series / newer firmware), then legacy "rr"-magic (S-series).
@@ -1839,17 +1921,22 @@ class VacuumRepository(
             }
             return resp
         } catch (e: Throwable) {
-            _mapStatus.value = "failed: ${e::class.simpleName}: ${e.message ?: "(no message)"}"
+            if (e is TimeoutCancellationException || e !is CancellationException) {
+                _mapStatus.value = "failed: ${e::class.simpleName}: ${e.message ?: "(no message)"}"
+            }
             throw e
         }
     }
 
-    private companion object {
+    internal companion object {
         val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
         val ConsumableJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
         const val MAP_FAST_POLL_MS = 8_000L
         const val MAP_IDLE_POLL_MS = 60_000L
         const val MAP_RETRY_MS = 5_000L
+        const val MAP_FETCH_TIMEOUT_MS = 60_000L
+        const val MANUAL_MAP_TIMEOUT_MS = 15_000L
+        const val RECONNECT_DROP_WAIT_MS = 500L
         /** Map requests after a floor switch, [MAP_FAST_POLL_MS] apart: about a minute and a half. */
         const val FLOOR_SWITCH_MAP_REFRESHES = 12
         const val MAX_HISTORY_RECORDS = 20
@@ -1973,6 +2060,16 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
 
 
 internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
+
+/**
+ * Normal (non-live-view) interval before the next map poll. Any failed fetch retries quickly even
+ * after an earlier map succeeded, so a background disconnect never stalls map updates for a minute.
+ */
+internal fun mapPollNormalIntervalMs(loaded: Boolean, lastFailed: Boolean, active: Boolean): Long = when {
+    !loaded || lastFailed -> VacuumRepository.MAP_RETRY_MS
+    active -> VacuumRepository.MAP_FAST_POLL_MS
+    else -> VacuumRepository.MAP_IDLE_POLL_MS
+}
 
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     battery = fresh.battery ?: battery,

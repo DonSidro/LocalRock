@@ -39,4 +39,18 @@ class ZoneEditTest {
         assertEquals(2, twice.movedBy(10, 10).times)
         assertEquals(2, twice.withCorner(3, 0, 9000).times)
     }
+
+    @Test
+    fun every_zone_gets_the_chosen_passes() {
+        val other = zone.movedBy(4000, 0)
+        assertEquals(
+            listOf(zone.copy(times = 3), other.copy(times = 3)),
+            listOf(zone, other).withPasses(3, vacuumThenMop = false),
+        )
+    }
+
+    @Test
+    fun vacuum_then_mop_cleans_each_zone_once() {
+        assertEquals(listOf(zone), listOf(zone.copy(times = 2)).withPasses(3, vacuumThenMop = true))
+    }
 }

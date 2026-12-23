@@ -32,7 +32,9 @@ import com.kodraliu.localrock.shared.quick.QuickActionHost
 import com.kodraliu.localrock.shared.quick.QuickActions
 import com.kodraliu.localrock.shared.quick.RobotLink
 import com.kodraliu.localrock.shared.quick.SessionRobotLink
+import com.kodraliu.localrock.shared.notify.wornPartsNews
 import com.kodraliu.localrock.shared.settings.AppSettings
+import com.kodraliu.localrock.shared.vacuum.ConsumableStatus
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
 import com.kodraliu.localrock.shared.vacuum.VacuumSession
 import io.ktor.client.HttpClient
@@ -45,7 +47,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -124,6 +128,8 @@ class AppContainer(
         onEvent = ::onRobotEvent,
         onProgress = ::onRobotProgress,
         onProblem = ::onRobotProblem,
+        wantsCounters = { appSettings.notifyEnabled.value && appSettings.notifyParts.value },
+        onCounters = ::onRobotCounters,
         wantsRoom = ::progressWanted,
         rriotKey = { authRepository.userData.value?.rriot?.k ?: error("not logged in") },
         homeRoomName = { roomId -> deviceRepository.home.value?.rooms?.find { it.id == roomId }?.name },
@@ -249,10 +255,20 @@ class AppContainer(
             is RobotEvent.Error -> appSettings.notifyErrors.value
             is RobotEvent.CleanFinished -> appSettings.notifyFinished.value
             is RobotEvent.DockAlert -> appSettings.notifyDock.value
+            is RobotEvent.PartsDue -> appSettings.notifyParts.value
         }
         if (!wanted) return
         val notification = event.toNotification(device.duid, device.name)
-        if (inForeground) {
+        if (notification.upkeep) {
+            // Said only once, so it also waits in the app: a system notification can be off, and desktop has none.
+            messages.showBanner(
+                key = MessageCenter.wornPartsBanner(device.duid),
+                text = "${notification.title}: ${notification.body}",
+                severity = MessageSeverity.WARNING,
+                openDuid = device.duid,
+            )
+            if (!inForeground) notifier.post(notification)
+        } else if (inForeground) {
             // A problem is on screen already, in a banner that stays until it is fixed.
             if (notification.alert) return
             messages.post(
@@ -262,6 +278,12 @@ class AppContainer(
         } else {
             notifier.post(notification)
         }
+    }
+
+    private fun onRobotCounters(device: Device, counters: ConsumableStatus) {
+        val news = wornPartsNews(counters, appSettings.toldParts(device.duid))
+        appSettings.setToldParts(device.duid, news.told)
+        if (news.show.isNotEmpty()) onRobotEvent(device, RobotEvent.PartsDue(news.show))
     }
 
     /** How long an open-but-silent link may sit before a foreground reconnect is worth it. */
@@ -291,6 +313,7 @@ class AppContainer(
             mqttStarted = false
             mqttClient.disconnect()
             messages.dismissBanner(MessageCenter.BANNER_MQTT)
+            messages.dismissRobotBanners()
         }
     }
 
@@ -367,6 +390,11 @@ class AppContainer(
     }
 
 
+    private val _foregroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emitted each time the app returns to the foreground so active vacuum screens can refresh at once. */
+    val foregroundEvents: SharedFlow<Unit> = _foregroundEvents
+
     /**
      * Coming back to the foreground used to tear down the MQTT session unconditionally, costing a
      * reconnect and a data gap every time the app was switched away from. Only do it when the link
@@ -381,7 +409,10 @@ class AppContainer(
             return
         }
         val silentMs = mqttClient.millisSinceLastMessage()
-        if (silentMs < FOREGROUND_STALE_MS) return
+        if (silentMs < FOREGROUND_STALE_MS) {
+            _foregroundEvents.tryEmit(Unit)
+            return
+        }
         println("[VacLocal] foreground: link silent ${silentMs}ms — reconnecting")
         mqttClient.forceReconnect()
     }

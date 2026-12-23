@@ -133,7 +133,7 @@ data class ParsedMap(
     val eraserZones: List<MapZone> = emptyList(),
 ) {
     val furniture: List<MapFurniture> by lazy { furnitureBlocks.flatMap { it.records } }
-    val floorCells: Int by lazy { grid.count { (it.toInt() and 0xff) == 128 } }
+    val floorCells: Int by lazy { grid.count { it.toInt() != 0 && it.toInt() != 127 } }
     val wallCells: Int by lazy { grid.count { (it.toInt() and 0xff) == 127 } }
 
     /** One flag per grid cell, true where an eraser zone covers the cell's centre; null when the map has no eraser zone. */
@@ -342,7 +342,7 @@ fun ParsedMap.roomAtNorm(normX: Float, normY: Float): ParsedMapRoom? {
         return if (roomId > 0) rooms.find { it.id == roomId } else null
     }
 
-    // B01: 0 = outside, 127 = wall, 128 = unassigned floor, 1-126 = segment ID.
+    // B01 as parsed: 0 = outside, 127 = wall, 128 = unassigned floor, 1-126 = segment ID.
     val v = grid[idx].toInt() and 0xff
     if (v == 0 || v == 127) return null
     if (v != 128) rooms.find { it.id == v }?.let { return it }
@@ -393,11 +393,18 @@ fun parseB01Map(bytes: ByteArray): ParsedMap {
     val width = head.sizeX
     val height = head.sizeY
     if (width <= 0 || height <= 0) throw MapParseException("B01 map has zero dimensions ($width × $height)")
-    val expected = width * height
+    val expected = width.toLong() * height
     if (data.mapData.size < expected) {
         throw MapParseException("B01 map grid is ${data.mapData.size} bytes, expected at least $expected for ${width}×${height}")
     }
-    val grid = if (data.mapData.size == expected) data.mapData else data.mapData.copyOfRange(0, expected)
+    // The robot sends 127 for floor and 128 for walls, the other way round from the legacy grid the app draws.
+    val grid = ByteArray(expected.toInt()) { i ->
+        when (val v = data.mapData[i].toInt() and 0xff) {
+            127 -> 128.toByte()
+            128 -> 127.toByte()
+            else -> v.toByte()
+        }
+    }
 
     // Scan raw pixels for segment IDs (values that aren't outside/wall/unassigned-floor).
     // Used as fallback centroid when roomNamePos is absent.

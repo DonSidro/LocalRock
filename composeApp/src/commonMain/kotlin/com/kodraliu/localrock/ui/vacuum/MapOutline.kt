@@ -17,7 +17,7 @@ internal fun mapOutlineLoops(map: ParsedMap, smoothing: Int = 2): List<List<Offs
         val i = (h - 1 - yDrawn) * w + x
         if (erased?.get(i) == true) return false
         val v = map.grid[i].toInt() and 0xff
-        return v == 127 || v == 128
+        return v != 0
     }
     // Directed unit edges with the filled cell on the right, keyed by where they start.
     val next = HashMap<Long, MutableList<Long>>()

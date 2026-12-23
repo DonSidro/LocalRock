@@ -63,6 +63,13 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
 
     private val voiceLock = Any()
     private val voiceGate = VoiceCallTrackGate()
+    private val _isRecording = MutableStateFlow(false)
+    override val isRecording: StateFlow<Boolean> = _isRecording
+    // Scoped MediaStore writes without WRITE_EXTERNAL_STORAGE require Android 10 (API 29) or newer.
+    override val supportsCapture: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    private val captureLock = Any()
+    private var activeRecorder: AndroidVideoRecorder? = null
+    private var closed: Boolean = false
     private var audioTransceiver: RtpTransceiver? = null
     private var micSource: AudioSource? = null
     private var micTrack: AudioTrack? = null
@@ -280,7 +287,42 @@ internal class AndroidRtcPeer(iceServers: List<RtcIceServer>) : RtcPeer {
         }
     }
 
+    override suspend fun captureSnapshot(): String {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Snapshot requires Android 10 or newer" }
+        val ctx = appContextOrNull() ?: throw RuntimeException("Android context not initialized")
+        val track = videoTrack.value ?: throw RuntimeException("Video stream is not ready")
+        return AndroidSnapshotCapture.capture(ctx, track)
+    }
+
+    override suspend fun startRecording() {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Recording requires Android 10 or newer" }
+        val ctx = appContextOrNull() ?: throw RuntimeException("Android context not initialized")
+        val track = videoTrack.value ?: throw RuntimeException("Video stream is not ready")
+        synchronized(captureLock) {
+            check(!closed) { "Video connection closed" }
+            if (activeRecorder != null) return
+            val rec = AndroidVideoRecorder(ctx, track)
+            rec.start()
+            activeRecorder = rec
+            _isRecording.value = true
+        }
+    }
+
+    override suspend fun stopRecording(): String? {
+        val rec = synchronized(captureLock) {
+            _isRecording.value = false
+            activeRecorder.also { activeRecorder = null }
+        } ?: return null
+        return rec.stopAndSave()
+    }
+
     override fun close() {
+        val rec = synchronized(captureLock) {
+            closed = true
+            _isRecording.value = false
+            activeRecorder.also { activeRecorder = null }
+        }
+        rec?.abort()
         synchronized(voiceLock) {
             voiceGate.onPeerClosed()
             releaseMicrophoneLocked()
