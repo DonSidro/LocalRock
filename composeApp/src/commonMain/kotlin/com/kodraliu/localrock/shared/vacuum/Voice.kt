@@ -21,6 +21,7 @@ suspend fun VacuumSession.getCurrentSound(): V1Response = sendCommand("get_curre
 suspend fun VacuumSession.getVoiceHistorySummary(): V1Response = sendCommand("get_voice_history_summary")
 suspend fun VacuumSession.getVoiceHistory(minId: Int, maxId: Int): V1Response =
     sendCommandRaw("get_voice_history", JsonObject(mapOf("min_id" to JsonPrimitive(minId), "max_id" to JsonPrimitive(maxId))))
+suspend fun VacuumSession.deleteAllVoiceHistory(): V1Response = sendCommand("delete_all_voice_history")
 
 /** The Voice Assistant switch as `get_voice_service_switch` reports it, e.g. `{"data":1}`. */
 data class VoiceSwitch(val key: String?, val enabled: Boolean)

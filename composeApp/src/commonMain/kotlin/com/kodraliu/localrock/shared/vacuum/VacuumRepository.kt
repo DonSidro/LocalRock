@@ -167,6 +167,9 @@ class VacuumRepository(
     private val _roomCleanModes = MutableStateFlow<List<RoomCleanMode>>(emptyList())
     val roomCleanModes: StateFlow<List<RoomCleanMode>> = _roomCleanModes
 
+    private val _cameraStatusSettings = MutableStateFlow<CameraStatusSettings?>(null)
+    val cameraStatusSettings: StateFlow<CameraStatusSettings?> = _cameraStatusSettings
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** The loaded map's mapFlag, from the robot's map_status when it reports one. */
@@ -513,7 +516,8 @@ class VacuumRepository(
         if (_status.value.state in ACTIVE_STATES) {
             throw MapEditException("The robot is busy. Dock it or let it finish first.")
         }
-        session.inEditSession { session.setCustomizeCleanMode(modes) }
+        val includeExtended = modes.any { it.hasExtendedFields || it.repeat != 1 || it.seqType != 0 }
+        session.inEditSession { session.setCustomizeCleanMode(modes, includeExtended = includeExtended) }
         fetchRoomCleanModes()
         if (!roomCleanModesStored(modes, _roomCleanModes.value)) throw MapEditException(ROOM_MODES_NOT_CONFIRMED)
     }
@@ -1209,7 +1213,26 @@ class VacuumRepository(
         }
         // Read back before requireOk on purpose: a refused write still refreshes the row with the robot's real value.
         refreshBetaFeature(current.def)
+        if (id == "smart_wash_mode" && sent?.error == null) {
+            runCatching { fetchDockSettings() }
+        }
         sent?.requireOk(method)
+    }
+
+    suspend fun fetchCameraStatusSettings() {
+        val parsed = runCatching { parseCameraStatus(session.getCameraStatus().requireOk("get_camera_status").result) }.getOrNull()
+        if (parsed != null) _cameraStatusSettings.value = parsed
+    }
+
+    suspend fun updateCameraStatusSettings(transform: (CameraStatusSettings) -> CameraStatusSettings) {
+        val current = _cameraStatusSettings.value ?: run {
+            fetchCameraStatusSettings()
+            _cameraStatusSettings.value
+        } ?: throw IllegalStateException("Camera settings are unavailable on this robot")
+        val next = transform(current)
+        val sent = session.setCameraStatus(next.raw)
+        fetchCameraStatusSettings()
+        sent.requireOk("set_camera_status")
     }
 
     private suspend fun refreshBetaFeature(def: BetaFeatureDef) {

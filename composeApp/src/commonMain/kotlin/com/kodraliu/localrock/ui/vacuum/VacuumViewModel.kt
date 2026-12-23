@@ -33,6 +33,7 @@ import com.kodraliu.localrock.shared.vacuum.VacuumErrorCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
 import com.kodraliu.localrock.shared.vacuum.isMatterSupported
 import com.kodraliu.localrock.shared.vacuum.isPetSearchSupported
+import com.kodraliu.localrock.shared.vacuum.isPetSnapshotSupported
 import com.kodraliu.localrock.shared.vacuum.isSmartPlanSupported
 import com.kodraliu.localrock.shared.vacuum.isWaterSlideSupported
 import com.kodraliu.localrock.shared.vacuum.newFeatureBit
@@ -100,6 +101,12 @@ class VacuumViewModel(
     val supportsMatter: StateFlow<Boolean> = newFeatureSet
         .map { isMatterSupported(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, isMatterSupported(serverFeatureSet))
+    val supportsPetSnapshot: StateFlow<Boolean> = newFeatureSet
+        .map { isPetSnapshotSupported(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isPetSnapshotSupported(serverFeatureSet))
+    val supportsDynamicCarpetLift: StateFlow<Boolean> = newFeatureSet
+        .map { newFeatureBit(it, 3) || modelName == "roborock.vacuum.a296" }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, newFeatureBit(serverFeatureSet, 3) || modelName == "roborock.vacuum.a296")
     val showsBetaFeatures: StateFlow<Boolean> = combine(betaFeatureDefs, unlistedFeatures, ::showsBetaPage)
         .stateIn(viewModelScope, SharingStarted.Eagerly, showsBetaPage(betaFeatureDefs.value, unlistedFeatures.value))
 

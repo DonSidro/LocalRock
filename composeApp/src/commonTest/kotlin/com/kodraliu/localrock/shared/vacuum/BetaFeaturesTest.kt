@@ -11,17 +11,19 @@ class BetaFeaturesTest {
 
     @Test
     fun supported_features_follow_the_feature_bits() {
-        // QX Revo Ultra 2 newFeatureSet: bits 23, 36, 40, 43, 53, 54, 56, 60, 63, 70, 74 and 118 are on, 58 is off.
+        // QX Revo Ultra 2 newFeatureSet: bits 14, 23, 34, 36, 40, 43, 53, 54, 56, 60, 63, 66, 70, 74, 79, 80, 116, 118, 131, 144 are on.
         val set = "0000000000119418CCD57EFDA869B6DDDBFF8F7F7EFEFFFF"
         assertEquals(
             listOf(
-                "avoid_collision", "carpet_first", "cleaning_pattern", "collision_mode", "corner_mop_stretch", "dirty_object_detect",
-                "dust_collection_frequency", "gap_deep_clean", "optimize_battery", "pet_supplies_deep_clean", "right_brush_stretch",
-                "water_leak_check",
+                "auto_detach_mop", "avoid_collision", "carpet_first", "cleaning_pattern", "collision_mode",
+                "corner_mop_stretch", "dirty_object_detect", "dirty_replenish_clean", "dust_collection_frequency",
+                "dynamic_obstacle_replenish", "gap_deep_clean", "identify_room", "low_area_access",
+                "offline_map", "optimize_battery", "pet_supplies_deep_clean", "right_brush_stretch",
+                "smart_wash_mode", "water_leak_check",
             ),
-            supportedBetaFeatures(set).filter { it.bit != null && it.bit != 3 && it.bit != 104 && it.bit != 105 && it.bit != 112 }.map { it.id }.sorted(),
+            supportedBetaFeatures(set).filter { (it.bit != null || it.anyBits != null) && it.bit != 3 && it.bit != 104 && it.bit != 105 && it.bit != 112 }.map { it.id }.sorted(),
         )
-        assertEquals(emptyList(), supportedBetaFeatures("0").filter { it.bit != null })
+        assertEquals(emptyList(), supportedBetaFeatures("0").filter { it.bit != null || it.anyBits != null })
     }
 
     @Test
@@ -30,13 +32,17 @@ class BetaFeaturesTest {
         val fluid = "1" + "0".repeat(28)
         assertEquals(listOf("carpet_deep_clean"), supportedBetaFeatures(carpet).filter { it.bit != null }.map { it.id })
         assertEquals(listOf("clean_fluid_delivery"), supportedBetaFeatures(fluid).filter { it.bit != null }.map { it.id })
-        assertEquals(emptyList(), supportedBetaFeatures("6" + "0".repeat(28)).filter { it.bit != null })
+        assertEquals(emptyList(), supportedBetaFeatures("4" + "0".repeat(28)).filter { it.bit != null })
+        assertEquals(listOf("adaptilift_long_carpet"), supportedBetaFeatures("6" + "0".repeat(28)).filter { it.bit != null }.map { it.id })
     }
 
     @Test
     fun features_without_a_known_bit_are_always_probed() {
         assertEquals(
-            listOf("carpet_boost", "dust_collection_switch", "follow_ground_material", "identify_furniture", "identify_ground_material"),
+            listOf(
+                "carpet_boost", "cross_carpet", "dust_collection_switch",
+                "flow_led", "follow_ground_material", "identify_furniture", "identify_ground_material",
+            ),
             supportedBetaFeatures(null).map { it.id }.sorted(),
         )
     }
@@ -45,13 +51,13 @@ class BetaFeaturesTest {
     fun options_without_a_feature_bit_are_read_last() {
         val defs = supportedBetaFeatures("f".repeat(40))
         val order = betaReadOrder(defs)
-        val firstUngated = order.indexOfFirst { it.bit == null }
+        val firstUngated = order.indexOfFirst { it.bit == null && it.anyBits == null }
         assertTrue(firstUngated > 0)
-        assertTrue(order.drop(firstUngated).all { it.bit == null })
+        assertTrue(order.drop(firstUngated).all { it.bit == null && it.anyBits == null })
         assertTrue("carpet_boost" in order.drop(firstUngated).map { it.id })
         // Within each group the list's own order is kept.
-        assertEquals(defs.filter { it.bit != null }, order.take(firstUngated))
-        assertEquals(defs.filter { it.bit == null }, order.drop(firstUngated))
+        assertEquals(defs.filter { it.bit != null || it.anyBits != null }, order.take(firstUngated))
+        assertEquals(defs.filter { it.bit == null && it.anyBits == null }, order.drop(firstUngated))
     }
 
     @Test
@@ -140,10 +146,11 @@ class BetaFeaturesTest {
         val set = "0000000000119418CCD57EFDA869B6DDDBFF8F7F7EFEFFFF"
         val listed = unlistedAdvertisedFeatures(set).map { it.name }
         assertFalse("Matter" in listed)
-        assertTrue("Auto tear down mop" in listed)
+        assertFalse("Auto tear down mop" in listed)
         assertFalse("Gap deep clean" in listed)
         assertFalse("UVC sterilize" in listed)
         assertFalse("Mechanical arm mode" in listed)
+        assertTrue("Dry interval timer" in listed)
     }
 
     @Test

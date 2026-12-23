@@ -42,6 +42,10 @@ data class BetaFeatureDef(
     val readMask: Int? = null,
     /** The shape the set command takes. */
     val write: FeatureWrite = FeatureWrite.VALUE,
+    /** Alternative bits in `newFeatureSet`, any of which enables this feature (in addition to [bit]). */
+    val anyBits: Set<Int>? = null,
+    /** Feature bit in `newFeatureSet` that hides this option when a newer setting supersedes it. */
+    val excludeBit: Int? = null,
 )
 
 /** How an option's set command takes the new value. */
@@ -57,11 +61,13 @@ enum class FeatureWrite {
 }
 
 /**
- * The `switch_status` bit in get_status for Vacuum Carpet First. ioBroker.roborock reads the same field on a
- * Saros Z70 (0x1 offline map, 0x8 carpet first, 0x20 cross carpet cleaning); a Qrevo 2 Pro with the official
- * app's Vacuum Carpet First on and the other two off reports 8.
+ * The `switch_status` bits in get_status: 0x1 offline map, 0x8 carpet first,
+ * 0x10 automatic re-mopping (dirty replenish clean), 0x20 cross carpet cleaning.
  */
+const val SWITCH_STATUS_OFFLINE_MAP = 0x1
 const val SWITCH_STATUS_CARPET_FIRST = 0x8
+const val SWITCH_STATUS_DIRTY_REPLENISH_CLEAN = 0x10
+const val SWITCH_STATUS_CROSS_CARPET = 0x20
 
 val BetaFeatureDefs = listOf(
     BetaFeatureDef(
@@ -101,6 +107,64 @@ val BetaFeatureDefs = listOf(
         section = FeatureSection.FLOOR,
     ),
     BetaFeatureDef(
+        id = "lds_lifting",
+        title = "RetractSense LiDAR lowering",
+        description = "Lowers the LiDAR tower to clean under low furniture",
+        bit = 79,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.FLOOR,
+        settingName = "lds_lifting_switch",
+        excludeBit = 116,
+    ),
+    BetaFeatureDef(
+        id = "low_area_access",
+        title = "Under-furniture cleaning",
+        description = "How low the robot goes with RetractSense retracted",
+        bit = 116,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.FLOOR,
+        settingName = "restrict_low_area_access_status",
+        choices = listOf(
+            FeatureChoice(1, "Safe clearance", "Maintains extra clearance under low furniture"),
+            FeatureChoice(0, "Extreme clearance", "Lowers LiDAR to reach under lower furniture"),
+            FeatureChoice(2, "Off", "Does not enter low-clearance areas"),
+        ),
+    ),
+    BetaFeatureDef(
+        id = "dirty_replenish_clean",
+        title = "Automatic re-mopping",
+        description = "Re-mops heavily soiled areas after washing the mop",
+        bit = 34,
+        getMethod = "get_status",
+        setMethod = "app_set_dirty_replenish_clean_status",
+        section = FeatureSection.FLOOR,
+        readKey = "switch_status",
+        readMask = SWITCH_STATUS_DIRTY_REPLENISH_CLEAN,
+        write = FeatureWrite.STATUS,
+    ),
+    BetaFeatureDef(
+        id = "auto_detach_mop",
+        title = "Auto-detach mop mounts",
+        description = "Leaves mop mounts at the dock when vacuuming only or cleaning carpets",
+        bit = 80,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.FLOOR,
+        settingName = "enable_remove_mop_status",
+    ),
+    BetaFeatureDef(
+        id = "dynamic_obstacle_replenish",
+        title = "Clean areas blocked by people or pets",
+        description = "Returns later to clean spots that were blocked by people or pets",
+        bit = 131,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.FLOOR,
+        settingName = "dynamic_obstacle_replenish_status",
+    ),
+    BetaFeatureDef(
         id = "dirty_object_detect",
         title = "Dirty object detection",
         description = "Spots dirty objects such as pet waste while cleaning",
@@ -111,12 +175,18 @@ val BetaFeatureDefs = listOf(
     ),
     BetaFeatureDef(
         id = "avoid_collision",
-        title = "Collision avoidance",
-        description = "Steers around obstacles instead of bumping them",
+        title = "Collision mode",
+        description = "How cautiously the robot moves around obstacles",
         bit = 36,
         getMethod = "get_collision_avoid_status",
         setMethod = "set_collision_avoid_status",
         section = FeatureSection.OBSTACLE,
+        choices = listOf(
+            FeatureChoice(0, "Off", "No extra collision reduction"),
+            FeatureChoice(1, "Balanced", "Standard obstacle avoidance"),
+            FeatureChoice(2, "Sensitive", "Extra careful around furniture and obstacles"),
+        ),
+        write = FeatureWrite.STATUS,
     ),
     // With bit 118 (python-roborock TWO_GEARS_NO_COLLISION) the official app shows the same value as a
     // two-way picker: a Qrevo 2 Pro reporting 1 showed "High Coverage". 2 as Less Collision follows an
@@ -137,6 +207,16 @@ val BetaFeatureDefs = listOf(
         write = FeatureWrite.STATUS,
     ),
     BetaFeatureDef(
+        id = "identify_room",
+        title = "Room recognition",
+        description = "Automatically identifies room types on the map",
+        bit = 66,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.OBSTACLE,
+        settingName = "identify_room_status",
+    ),
+    BetaFeatureDef(
         id = "water_leak_check",
         title = "Water leak detection",
         description = "Stops and alerts if the robot detects a water leak",
@@ -153,6 +233,29 @@ val BetaFeatureDefs = listOf(
         getMethod = "get_ap_mic_led_status",
         setMethod = "set_ap_mic_led_status",
         section = FeatureSection.ROBOT,
+    ),
+    BetaFeatureDef(
+        id = "cross_carpet",
+        title = "Cross carpets",
+        description = "Crosses carpets without vacuuming or mopping them",
+        bit = null,
+        getMethod = "get_status",
+        setMethod = "app_set_cross_carpet_cleaning_status",
+        section = FeatureSection.CARPET,
+        readKey = "switch_status",
+        readMask = SWITCH_STATUS_CROSS_CARPET,
+        write = FeatureWrite.STATUS,
+    ),
+    BetaFeatureDef(
+        id = "adaptilift_long_carpet",
+        title = "AdaptiLift high-pile carpet",
+        description = "Raises the chassis to clean medium- to long-pile carpets",
+        bit = 113,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.CARPET,
+        settingName = "long_haired_carpet_clean_status",
+        anyBits = setOf(75, 113),
     ),
     BetaFeatureDef(
         id = "carpet_first",
@@ -205,6 +308,37 @@ val BetaFeatureDefs = listOf(
         setMethod = "app_set_robot_setting",
         section = FeatureSection.CARPET,
         settingName = "disable_sidebrush_lift_status",
+        excludeBit = 119,
+    ),
+    BetaFeatureDef(
+        id = "smart_wash_mode",
+        title = "Smart mop washing",
+        description = "Automatically adjusts wash duration and temperature by dirtiness",
+        bit = 144,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.DOCK,
+        settingName = "smart_wash_status",
+    ),
+    BetaFeatureDef(
+        id = "auto_sterilize",
+        title = "Auto sterilize",
+        description = "Sterilizes mop pads and dock automatically",
+        bit = 84,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.DOCK,
+        settingName = "sterilize_status",
+    ),
+    BetaFeatureDef(
+        id = "independent_mop_wash",
+        title = "Independent mop wash",
+        description = "Washes mop pads independently in the dock",
+        bit = 134,
+        getMethod = "app_get_robot_setting",
+        setMethod = "app_set_robot_setting",
+        section = FeatureSection.DOCK,
+        settingName = "dock_independent_wash_status",
     ),
     BetaFeatureDef(
         id = "clean_fluid_delivery",
@@ -280,8 +414,8 @@ val BetaFeatureDefs = listOf(
     ),
     BetaFeatureDef(
         id = "follow_low_obstacles",
-        title = "Follow low obstacles",
-        description = "Lets the robot follow low obstacles",
+        title = "Along-wire cleaning",
+        description = "Cleans closely along cables and low obstacles",
         bit = 117,
         getMethod = "app_get_robot_setting",
         setMethod = "app_set_robot_setting",
@@ -297,6 +431,7 @@ val BetaFeatureDefs = listOf(
         setMethod = "app_set_robot_setting",
         section = FeatureSection.ROBOT,
         settingName = "full_duplex_switch",
+        anyBits = setOf(115, 146),
     ),
     BetaFeatureDef(
         id = "climbing_arms_high_sill",
@@ -328,27 +463,57 @@ val BetaFeatureDefs = listOf(
         id = "optimize_battery",
         title = "Smart charging",
         description = "Charges to 80% first, then slowly to 100%, to protect the battery",
-        bit = 74,
+        bit = 72,
         getMethod = "get_optimize_battery_status",
         setMethod = "set_optimize_battery_status",
         section = FeatureSection.ROBOT,
+        anyBits = setOf(72, 74),
+    ),
+    BetaFeatureDef(
+        id = "offline_map",
+        title = "Offline map",
+        description = "Keeps a local copy of the map on the robot when offline",
+        bit = 14,
+        getMethod = "get_status",
+        setMethod = "set_offline_map_status",
+        section = FeatureSection.ROBOT,
+        readKey = "switch_status",
+        readMask = SWITCH_STATUS_OFFLINE_MAP,
+        write = FeatureWrite.STATUS,
+    ),
+    BetaFeatureDef(
+        id = "flow_led",
+        title = "Dock status light",
+        description = "Status light bar on the robot and dock",
+        bit = null,
+        getMethod = "get_flow_led_status",
+        setMethod = "set_flow_led_status",
+        section = FeatureSection.ROBOT,
+        write = FeatureWrite.STATUS,
     ),
 )
 
+private fun BetaFeatureDef.isSupportedIn(newFeatureSet: String?): Boolean {
+    if (excludeBit != null && newFeatureBit(newFeatureSet, excludeBit)) return false
+    val bits = anyBits ?: bit?.let(::setOf) ?: return true
+    return bits.any { newFeatureBit(newFeatureSet, it) }
+}
+
 /** The features this robot's `newFeatureSet` advertises. */
 fun supportedBetaFeatures(newFeatureSet: String?): List<BetaFeatureDef> =
-    BetaFeatureDefs.filter { it.bit == null || newFeatureBit(newFeatureSet, it.bit) }
+    BetaFeatureDefs.filter { it.isSupportedIn(newFeatureSet) }
 
 /**
  * The order to read [defs] in: options gated on a feature bit first, then the ones every robot is
  * asked. A read stops at the first option with no reply, so a robot that ignores one of the
  * ungated commands then hides only the ungated options, not the ones its flags advertise.
  */
-fun betaReadOrder(defs: List<BetaFeatureDef>): List<BetaFeatureDef> = defs.sortedBy { it.bit == null }
+fun betaReadOrder(defs: List<BetaFeatureDef>): List<BetaFeatureDef> =
+    defs.sortedBy { it.bit == null && it.anyBits == null }
 
 /** Whether the Beta page has anything to show: a flag-gated switch of its own, or flags with no switch here. */
 fun showsBetaPage(defs: List<BetaFeatureDef>, unlisted: List<AdvertisedFeature>): Boolean =
-    defs.any { it.section == FeatureSection.BETA && it.bit != null } || unlisted.isNotEmpty()
+    defs.any { it.section == FeatureSection.BETA && (it.bit != null || it.anyBits != null) } || unlisted.isNotEmpty()
 
 /** Drops an older option once the option that replaces it has answered, so a failed read keeps the old one. */
 fun List<BetaFeatureState>.withoutReplaced(): List<BetaFeatureState> {
@@ -432,11 +597,46 @@ private val AdvertisedFeatureNames = mapOf(
     118 to "Two gears no collision",
     119 to "Carpet shape type",
     120 to "SR map",
+    121 to "Product experience improvement",
+    122 to "Floor plan map",
+    125 to "Invasion detection",
     128 to "Roller mop",
+    129 to "Change mop",
+    130 to "Forbid pure mop",
+    132 to "Zone replenish clean",
+    133 to "Exhibition dance and pick",
+    135 to "Intelligent object search",
+    136 to "Stair door sill",
+    137 to "No mop avoid stroll",
+    138 to "Curtain",
+    139 to "Retractable mop",
+    140 to "Multiple DND periods",
+    141 to "IoT base messages",
+    142 to "Vibrate mop",
+    143 to "Cancel one-time sweep then mop",
+    144 to "AI wash towel",
+    145 to "Sewage box clean state",
+    148 to "Wash phase pumping",
+    149 to "Download voice OTA URL",
+    150 to "Only smart wash towel",
+    151 to "App backup and restore",
+    152 to "Patrol photo storage optimization",
+    153 to "Clean before dust collection",
+    155 to "Pet album",
+    156 to "Door sill mat",
+    158 to "Timer interval days and temp off",
+    160 to "No-arm right brush stretch",
+    161 to "Multi-skip clean",
+    164 to "Replenish zone edit",
+    165 to "Timer segment zone hybrid",
+    166 to "Smart water",
+    167 to "Firmware cloud backup privacy",
+    168 to "Sound record",
+    169 to "Swing arm wheel control",
 )
 
-/** Bits with their own place in the app (Matter among them) or that name no setting; the per-bit reasons are in the tests. */
-private val HandledElsewhereBits = setOf(35, 38, 41, 42, 47, 49, 51, 52, 53, 55, 57, 62, 67, 106)
+/** Bits with their own place in the app (Matter, camera settings among them) or that name no setting; the per-bit reasons are in the tests. */
+private val HandledElsewhereBits = setOf(35, 38, 41, 42, 47, 49, 50, 51, 52, 53, 55, 57, 62, 67, 106)
 
 /** A `newFeatureSet` bit the robot advertises that has no switch here; [name] is null when python-roborock has none. */
 data class AdvertisedFeature(val bit: Int, val name: String?)
@@ -444,7 +644,8 @@ data class AdvertisedFeature(val bit: Int, val name: String?)
 /** What the robot advertises in `newFeatureSet` (bit 32 and up) that has no switch here, in bit order. */
 fun unlistedAdvertisedFeatures(newFeatureSet: String?): List<AdvertisedFeature> {
     val s = newFeatureSet ?: return emptyList()
-    val covered = BetaFeatureDefs.mapNotNull { it.bit }.toSet() + HandledElsewhereBits + VOICE_ASSISTANT_BIT
+    val covered = BetaFeatureDefs.flatMap { def -> (def.anyBits ?: emptySet()) + listOfNotNull(def.bit) }.toSet() +
+        HandledElsewhereBits + VOICE_ASSISTANT_BIT
     return (32 until s.length * 4)
         .filter { it !in covered && newFeatureBit(s, it) }
         .map { AdvertisedFeature(it, AdvertisedFeatureNames[it]) }

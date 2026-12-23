@@ -297,14 +297,38 @@ object WaterBoxMode {
     const val HIGH = 203
     const val CUSTOM = 204
     const val SMART = 209
+    const val SLIDE_MIN = 221
     const val SLIDE_MEDIUM = 235
+    const val SLIDE_MAX = 250
 
-    /** Pure-water-flow robots (e.g. Saros 10R) report 201/202/203 back as 225/235/245. */
+    /** Pure-water-flow robots (e.g. Saros 10R, Qrevo Edge 3 Pro) report 201/202/203 back as 225/235/245. */
     fun normalize(code: Int?): Int? = when (code) {
         225 -> LOW
         SLIDE_MEDIUM -> MEDIUM
         245 -> HIGH
         else -> code
+    }
+
+    fun isSlideLevel(code: Int?): Boolean = code != null && code in SLIDE_MIN..SLIDE_MAX
+
+    fun toSlideLevel(code: Int?): Int = when {
+        code != null && code in SLIDE_MIN..SLIDE_MAX -> code - 220
+        code == LOW -> 5
+        code == MEDIUM -> 15
+        code == HIGH -> 25
+        else -> 15
+    }
+
+    fun fromSlideLevel(level: Int): Int = 220 + level.coerceIn(1, 30)
+
+    fun slideTierLabel(level: Int): String = when (level.coerceIn(1, 30)) {
+        in 1..3 -> "Very Light"
+        in 4..7 -> "Low"
+        in 8..12 -> "Gentle"
+        in 13..17 -> "Medium"
+        in 18..22 -> "Moderate"
+        in 23..27 -> "High"
+        else -> "Extreme"
     }
 }
 

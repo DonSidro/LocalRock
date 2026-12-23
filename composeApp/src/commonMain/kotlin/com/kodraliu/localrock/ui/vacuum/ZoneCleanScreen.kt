@@ -7,8 +7,10 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +71,7 @@ fun ZoneCleanScreen(
     val parsedMap by viewModel.repository.parsedMap.collectAsState()
     val busy by viewModel.busy.collectAsState()
     var zones by remember { mutableStateOf<List<ZoneRect>>(emptyList()) }
+    var passes by remember { mutableIntStateOf(1) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragCurrent by remember { mutableStateOf<Offset?>(null) }
     var sent by remember { mutableStateOf(false) }
@@ -99,7 +104,7 @@ fun ZoneCleanScreen(
                     }
                     if (zones.isNotEmpty() && !sent) {
                         TextButton(enabled = !busy, onClick = {
-                            val selectedZones = zones
+                            val selectedZones = zones.map { it.copy(times = passes) }
                             viewModel.run {
                                 it.cleanZones(selectedZones)
                                 sent = true
@@ -237,7 +242,7 @@ fun ZoneCleanScreen(
                                             val mx2 = maxOf(a.first, b.first)
                                             val my2 = maxOf(a.second, b.second)
                                             if (mx2 - mx1 > MIN_ZONE_SIDE_MM && my2 - my1 > MIN_ZONE_SIDE_MM) {
-                                                zones = zones + ZoneRect(mx1, my1, mx2, my2)
+                                                zones = zones + ZoneRect(mx1, my1, mx2, my2, times = passes)
                                                 // The new zone is ready to adjust straight away.
                                                 selected = zones.lastIndex
                                             }
@@ -322,14 +327,34 @@ fun ZoneCleanScreen(
                     }
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Passes",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 10.dp),
+                    )
+                    (1..3).forEach { count ->
+                        FilterChip(
+                            selected = passes == count,
+                            onClick = { passes = count; sent = false },
+                            label = { Text("${count}×") },
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
                 Text(
                     text = when {
                         sent -> "Zone cleaning started!"
                         selected != null -> "Drag the zone to move it · Drag a corner to resize · Tap elsewhere when done"
-                        zones.isNotEmpty() -> "${zones.size} zone(s) — tap a zone to change it, or Start to begin"
+                        zones.isNotEmpty() -> "${zones.size} zone(s) · ${passes}× — tap a zone to change it, or Start to begin"
                         else -> "Drag to draw a zone · Two fingers to zoom and move · Double-tap to reset the view"
                     },
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (sent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

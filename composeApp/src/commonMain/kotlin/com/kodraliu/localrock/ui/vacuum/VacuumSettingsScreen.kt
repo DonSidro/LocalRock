@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.shared.vacuum.AdvertisedFeature
 import com.kodraliu.localrock.shared.vacuum.BetaFeatureState
+import com.kodraliu.localrock.shared.vacuum.CameraStatusSettings
 import com.kodraliu.localrock.shared.vacuum.FeatureChoice
 import com.kodraliu.localrock.shared.vacuum.choiceLabelFor
 import com.kodraliu.localrock.shared.vacuum.CleanRecord
@@ -205,6 +206,9 @@ fun VacuumSettingsScreen(
     val unlistedFeatures by viewModel.unlistedFeatures.collectAsState()
     val showsBetaFeatures by viewModel.showsBetaFeatures.collectAsState()
     val supportsMatter by viewModel.supportsMatter.collectAsState()
+    val supportsDynamicCarpetLift by viewModel.supportsDynamicCarpetLift.collectAsState()
+    val supportsPetSnapshot by viewModel.supportsPetSnapshot.collectAsState()
+    val cameraStatusSettings by repository.cameraStatusSettings.collectAsState()
     val dockCapabilities by viewModel.dockCapabilities.collectAsState()
 
     // Every feature the robot reports is read once, so a page with none is not offered. The list
@@ -213,6 +217,9 @@ fun VacuumSettingsScreen(
         if (repository.betaFeaturesNeedReading(betaFeatureDefs)) {
             runCatching { repository.fetchBetaFeatures(betaFeatureDefs) }
         }
+    }
+    LaunchedEffect(Unit) {
+        runCatching { repository.fetchCameraStatusSettings() }
     }
 
     when (route) {
@@ -232,7 +239,10 @@ fun VacuumSettingsScreen(
                 route = SettingsRoute.Carpet
             },
             onFloor = if (betaFeatures.inSection(FeatureSection.FLOOR).isEmpty()) null else ({ route = SettingsRoute.Floor }),
-            onObstacle = if (betaFeatures.inSection(FeatureSection.OBSTACLE).isEmpty()) null else ({ route = SettingsRoute.Obstacle }),
+            onObstacle = if (betaFeatures.inSection(FeatureSection.OBSTACLE).isEmpty() && cameraStatusSettings == null) null else ({
+                scope.launch { runCatching { repository.fetchCameraStatusSettings() } }
+                route = SettingsRoute.Obstacle
+            }),
             onDockSettings = {
                 scope.launch {
                     runCatching { repository.fetchDockSettings() }
@@ -257,9 +267,11 @@ fun VacuumSettingsScreen(
         )
         SettingsRoute.Carpet -> CarpetScreen(
             settings = robotSettings,
+            supportsDynamicLift = supportsDynamicCarpetLift,
             features = betaFeatures.inSection(FeatureSection.CARPET),
             onCarpetModeChange = { mode -> viewModel.report { it.setCarpetMode(mode) } },
             onToggle = { id, on -> viewModel.report { it.setBetaFeature(id, on) } },
+            onChoice = { id, value -> viewModel.report { it.setBetaChoice(id, value) } },
             onBack = { route = SettingsRoute.Root },
         )
         SettingsRoute.Floor -> FeatureSectionScreen(
@@ -269,9 +281,11 @@ fun VacuumSettingsScreen(
             onChoice = { id, value -> viewModel.report { it.setBetaChoice(id, value) } },
             onBack = { route = SettingsRoute.Root },
         )
-        SettingsRoute.Obstacle -> FeatureSectionScreen(
-            title = "Obstacle avoidance",
+        SettingsRoute.Obstacle -> ObstacleScreen(
+            cameraStatus = cameraStatusSettings,
+            supportsPetSnapshot = supportsPetSnapshot,
             features = betaFeatures.inSection(FeatureSection.OBSTACLE),
+            onCameraUpdate = { transform -> viewModel.report { it.updateCameraStatusSettings(transform) } },
             onToggle = { id, on -> viewModel.report { it.setBetaFeature(id, on) } },
             onChoice = { id, value -> viewModel.report { it.setBetaChoice(id, value) } },
             onBack = { route = SettingsRoute.Root },
@@ -324,6 +338,7 @@ fun VacuumSettingsScreen(
             onLedChange = { on -> viewModel.report { it.setLed(on) } },
             features = betaFeatures.inSection(FeatureSection.ROBOT),
             onFeatureToggle = { id, on -> viewModel.report { it.setBetaFeature(id, on) } },
+            onFeatureChoice = { id, value -> viewModel.report { it.setBetaChoice(id, value) } },
             onVoiceAssistant = if (viewModel.supportsVoiceAssistant.collectAsState().value) ({ route = SettingsRoute.VoiceAssistant }) else null,
             onBack = { route = SettingsRoute.Root },
         )
@@ -1658,6 +1673,7 @@ private fun RobotSettingsScreen(
     onLedChange: (Boolean) -> Unit,
     features: List<BetaFeatureState>,
     onFeatureToggle: (String, Boolean) -> Unit,
+    onFeatureChoice: (String, Int) -> Unit = { _, _ -> },
     onVoiceAssistant: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
@@ -1732,7 +1748,7 @@ private fun RobotSettingsScreen(
                 }
                 items(features, key = { it.def.id }) { f ->
                     HorizontalDivider(Modifier.padding(start = 72.dp))
-                    FeatureToggleRow(f, onFeatureToggle)
+                    FeatureToggleRow(f, onFeatureToggle, onFeatureChoice)
                 }
             }
         }
@@ -1869,16 +1885,96 @@ private fun FeatureSectionScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun ObstacleScreen(
+    cameraStatus: CameraStatusSettings?,
+    supportsPetSnapshot: Boolean,
+    features: List<BetaFeatureState>,
+    onCameraUpdate: ((CameraStatusSettings) -> CameraStatusSettings) -> Unit,
+    onToggle: (String, Boolean) -> Unit,
+    onChoice: (String, Int) -> Unit,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Obstacle avoidance") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        },
+    ) { padding ->
+        CenteredContent {
+            LazyColumn(contentPadding = padding) {
+                if (cameraStatus != null) {
+                    item {
+                        SettingRowSwitch(
+                            icon = Icons.Default.Sensors,
+                            iconTint = AppColors.AccentYellow,
+                            title = "Reactive AI obstacle avoidance",
+                            subtitle = "Identifies obstacles and routes cleanly around them",
+                            checked = cameraStatus.reactiveAvoidance,
+                            onCheckedChange = { on -> onCameraUpdate { it.withReactiveAvoidance(on) } },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 72.dp))
+                    }
+                    item {
+                        SettingRowSwitch(
+                            icon = Icons.Default.Sensors,
+                            iconTint = AppColors.AccentCyan,
+                            title = "Pet mode",
+                            subtitle = "More careful navigation around pets and pet supplies",
+                            checked = cameraStatus.petMode,
+                            onCheckedChange = { on -> onCameraUpdate { it.withPetMode(on) } },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 72.dp))
+                    }
+                    item {
+                        SettingRowSwitch(
+                            icon = Icons.Default.Sensors,
+                            iconTint = AppColors.AccentPurple,
+                            title = "Obstacle photos on map",
+                            subtitle = "Saves photos of detected obstacles so you can inspect them on the map",
+                            checked = cameraStatus.obstaclePhotos,
+                            onCheckedChange = { on -> onCameraUpdate { it.withObstaclePhotos(on) } },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 72.dp))
+                    }
+                    if (supportsPetSnapshot || cameraStatus.petSnapshot) {
+                        item {
+                            SettingRowSwitch(
+                                icon = Icons.Default.Sensors,
+                                iconTint = AppColors.Good,
+                                title = "Pet snapshot",
+                                subtitle = "Takes snapshots of pets spotted while cleaning",
+                                checked = cameraStatus.petSnapshot,
+                                onCheckedChange = { on -> onCameraUpdate { it.withPetSnapshot(on) } },
+                            )
+                            HorizontalDivider(Modifier.padding(start = 72.dp))
+                        }
+                    }
+                }
+                items(features, key = { it.def.id }) { f ->
+                    FeatureToggleRow(f, onToggle, onChoice)
+                    HorizontalDivider(Modifier.padding(start = 72.dp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun CarpetScreen(
     settings: RobotSettings,
+    supportsDynamicLift: Boolean,
     features: List<BetaFeatureState>,
     onCarpetModeChange: (Int) -> Unit,
     onToggle: (String, Boolean) -> Unit,
+    onChoice: (String, Int) -> Unit,
     onBack: () -> Unit,
 ) {
     var showDialog by remember { mutableStateOf(false) }
     val carpetMode = settings.carpetMode
-    val options = carpetModeOptions(carpetMode, settings.carpetDynamicLiftSeen)
+    val options = carpetModeOptions(carpetMode, settings.carpetDynamicLiftSeen, supportsDynamicLift)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1900,7 +1996,7 @@ private fun CarpetScreen(
                 }
                 items(features, key = { it.def.id }) { f ->
                     HorizontalDivider(Modifier.padding(start = 72.dp))
-                    FeatureToggleRow(f, onToggle)
+                    FeatureToggleRow(f, onToggle, onChoice)
                 }
             }
         }
@@ -1908,7 +2004,7 @@ private fun CarpetScreen(
     if (showDialog) {
         ChoicePickerDialog(
             title = "Carpet mode",
-            choices = carpetModeChoices(settings),
+            choices = carpetModeChoices(settings, supportsDynamicLift),
             selected = carpetMode,
             onSelect = { onCarpetModeChange(it); showDialog = false },
             onDismiss = { showDialog = false },

@@ -104,6 +104,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -156,6 +157,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import androidx.compose.ui.unit.dp
@@ -506,6 +508,7 @@ fun VacuumDetailScreen(
                     cleaningCount = cleaningCount,
                     busy = busy,
                     supportsSmartPlan = supportsSmartPlan,
+                    supportsWaterSlide = supportsWaterSlide,
                     supportsVacuumThenMop = supportsVacuumThenMop,
                     supportsCleanEfficiency = supportsCleanEfficiency,
                     rooms = parsedMap?.rooms ?: emptyList(),
@@ -1753,6 +1756,7 @@ private fun CleaningModeSheetContent(
     cleaningCount: Int,
     busy: Boolean,
     supportsSmartPlan: Boolean,
+    supportsWaterSlide: Boolean,
     supportsVacuumThenMop: Boolean,
     supportsCleanEfficiency: Boolean,
     rooms: List<ParsedMapRoom>,
@@ -1812,7 +1816,14 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, onSaveRoomModes)
+                RoomCleanModesEditor(
+                    rooms = rooms,
+                    stored = roomCleanModes,
+                    busy = busy,
+                    supportsVacuumThenMop = supportsVacuumThenMop,
+                    supportsCleanEfficiency = supportsCleanEfficiency,
+                    onSave = onSaveRoomModes,
+                )
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1861,8 +1872,21 @@ private fun CleaningModeSheetContent(
                         ) { onFanPowerSelected(options[it].first) }
                     }
                     val water = @Composable {
-                        val options = if (selectedTab == 3) WATER_OPTIONS.filter { it.first != WaterBoxMode.OFF } else WATER_OPTIONS
-                        ModeOptionSelector("Water flow", options.map { it.second }, options.indexOfFirst { it.first == WaterBoxMode.normalize(currentWaterMode) }, !busy) { onWaterModeSelected(options[it].first) }
+                        if (supportsWaterSlide || WaterBoxMode.isSlideLevel(currentWaterMode)) {
+                            WaterSlideSelector(
+                                currentCode = currentWaterMode,
+                                enabled = !busy,
+                                onSelected = onWaterModeSelected,
+                            )
+                        } else {
+                            val options = if (selectedTab == 3) WATER_OPTIONS.filter { it.first != WaterBoxMode.OFF } else WATER_OPTIONS
+                            ModeOptionSelector(
+                                "Water flow",
+                                options.map { it.second },
+                                options.indexOfFirst { it.first == WaterBoxMode.normalize(currentWaterMode) },
+                                !busy,
+                            ) { onWaterModeSelected(options[it].first) }
+                        }
                     }
                     val route = @Composable {
                         val options = if (selectedTab == 3 && !supportsCleanEfficiency) {
@@ -1891,23 +1915,32 @@ private enum class CleanPlan(val label: String) {
 
 internal fun roomModeSummary(mode: RoomCleanMode): String {
     val fan = ROOM_VACUUM_ONLY_FAN_OPTIONS.firstOrNull { it.first == mode.fanPower }?.second ?: "Other"
-    val water = WATER_OPTIONS.firstOrNull { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }?.second ?: "Other"
-    return when {
+    val water = WATER_OPTIONS.firstOrNull { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }?.second
+        ?: if (WaterBoxMode.isSlideLevel(mode.waterBoxMode)) {
+            "Lvl ${WaterBoxMode.toSlideLevel(mode.waterBoxMode)}"
+        } else {
+            "Other"
+        }
+    val base = when {
         mode.waterBoxMode == WaterBoxMode.OFF -> "Vacuum $fan"
         mode.fanPower == VacuumFanPower.OFF -> "Mop $water"
+        mode.seqType == 1 -> "Vac → Mop ($fan, $water)"
         else -> "Vacuum $fan, mop $water"
     }
+    return if (mode.repeat > 1) "$base · ${mode.repeat}×" else base
 }
 
 /**
- * One row per room on the map; a tapped room opens its suction, water and route. Nothing is sent
- * until Save, which writes every room in one command.
+ * One row per room on the map; a tapped room opens its suction, water, route, passes, and sequence.
+ * Nothing is sent until Save, which writes every room in one command.
  */
 @Composable
 private fun RoomCleanModesEditor(
     rooms: List<ParsedMapRoom>,
     stored: List<RoomCleanMode>,
     busy: Boolean,
+    supportsVacuumThenMop: Boolean = false,
+    supportsCleanEfficiency: Boolean = false,
     onSave: (List<RoomCleanMode>) -> Unit,
 ) {
     val saved = remember(rooms, stored) { roomCleanModesFor(rooms.map { it.id }, stored) }
@@ -1919,7 +1952,7 @@ private fun RoomCleanModesEditor(
     Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
             if (rooms.isEmpty()) "Load the map to set up each room."
-            else "Each room is cleaned with its own suction, water and route.",
+            else "Each room is cleaned with its own suction, water, route and passes.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1951,20 +1984,38 @@ private fun RoomCleanModesEditor(
                             val fan = fanOptions[it].first
                             // A room with neither suction nor water would not be cleaned at all.
                             val water = if (fan == VacuumFanPower.OFF && mode.waterBoxMode == WaterBoxMode.OFF) WaterBoxMode.LOW else mode.waterBoxMode
-                            update(mode.copy(fanPower = fan, waterBoxMode = water))
+                            val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
+                            val deepBlocked = !supportsCleanEfficiency && (fan != VacuumFanPower.OFF || seq == 1)
+                            val route = if (deepBlocked && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                            update(mode.copy(fanPower = fan, waterBoxMode = water, seqType = seq, mopMode = route))
                         }
                         ModeOptionSelector("Water flow", WATER_OPTIONS.map { it.second }, WATER_OPTIONS.indexOfFirst { it.first == WaterBoxMode.normalize(mode.waterBoxMode) }, !busy) {
                             val water = WATER_OPTIONS[it].first
                             val fan = roomFanPowerForWater(mode.fanPower, water)
-                            // The route is hidden without water. A Qrevo S Pro (02.33.88) refuses Deep and Deep+ in a
-                            // room that vacuums and a Qrevo Curv 2 Flow refuses Deep in any room, so a hidden one
-                            // would make the whole save fail.
-                            val route = if (water == WaterBoxMode.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
-                            update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route))
+                            val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
+                            // The route is hidden without water. Models without CleanEfficiency reject Deep/Deep+
+                            // when suction is active (#174), so reset to Standard when guarded.
+                            val deepBlocked = water == WaterBoxMode.OFF || (!supportsCleanEfficiency && (fan != VacuumFanPower.OFF || seq == 1))
+                            val route = if (deepBlocked && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                            update(mode.copy(fanPower = fan, waterBoxMode = water, seqType = seq, mopMode = route))
+                        }
+                        if (supportsVacuumThenMop && mode.fanPower != VacuumFanPower.OFF && mode.waterBoxMode != WaterBoxMode.OFF) {
+                            val sequences = listOf(0 to "Vac & Mop", 1 to "Vac → Mop")
+                            ModeOptionSelector("Sequence", sequences.map { it.second }, sequences.indexOfFirst { it.first == mode.seqType }.coerceAtLeast(0), !busy) {
+                                val seq = sequences[it].first
+                                val deepBlocked = !supportsCleanEfficiency && (mode.fanPower != VacuumFanPower.OFF || seq == 1)
+                                val route = if (deepBlocked && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                                update(mode.copy(seqType = seq, mopMode = route))
+                            }
+                        }
+                        ModeOptionSelector("Passes", listOf("1×", "2×"), (mode.repeat - 1).coerceIn(0, 1), !busy) {
+                            update(mode.copy(repeat = it + 1))
                         }
                         if (mode.waterBoxMode != WaterBoxMode.OFF) {
-                            ModeOptionSelector("Route", ROUTE_OPTIONS.map { it.second }, ROUTE_OPTIONS.indexOfFirst { it.first == mode.mopMode }, !busy) {
-                                update(mode.copy(mopMode = ROUTE_OPTIONS[it].first))
+                            val allowDeep = supportsCleanEfficiency || (mode.fanPower == VacuumFanPower.OFF && mode.seqType == 0)
+                            val routeOpts = if (allowDeep) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first !in DEEP_ROUTES }
+                            ModeOptionSelector("Route", routeOpts.map { it.second }, routeOpts.indexOfFirst { it.first == mode.mopMode }, !busy) {
+                                update(mode.copy(mopMode = routeOpts[it].first))
                             }
                         }
                     }
@@ -1976,6 +2027,38 @@ private fun RoomCleanModesEditor(
                 Text("Save room settings")
             }
         }
+    }
+}
+
+@Composable
+private fun WaterSlideSelector(
+    currentCode: Int?,
+    enabled: Boolean,
+    onSelected: (Int) -> Unit,
+) {
+    val initialLevel = remember(currentCode) { WaterBoxMode.toSlideLevel(currentCode) }
+    var level by remember(currentCode) { mutableIntStateOf(initialLevel) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Water flow", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                "$level/30 (${WaterBoxMode.slideTierLabel(level)})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = level.toFloat(),
+            onValueChange = { level = it.roundToInt().coerceIn(1, 30) },
+            onValueChangeFinished = {
+                val targetCode = WaterBoxMode.fromSlideLevel(level)
+                if (targetCode != currentCode) onSelected(targetCode)
+            },
+            valueRange = 1f..30f,
+            steps = 28,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

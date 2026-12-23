@@ -26,7 +26,20 @@ class VoiceAssistant(private val session: VacuumSession) {
         val key = _switch.value?.key ?: "data"
         session.setVoiceServiceSwitch(voiceSwitchParams(key, on)).requireOk("set_voice_service_switch")
         _switch.value = VoiceSwitch(key, on)
+        if (!on) {
+            runCatching { session.setRobotSetting("full_duplex_switch", false) }
+        }
         runCatching { fetchSwitch() }
+    }
+
+    suspend fun deleteAllHistory() {
+        session.deleteAllVoiceHistory().requireOk("delete_all_voice_history")
+        _settings.update { s ->
+            s.copy(
+                summary = s.summary?.copy(count = 0),
+                history = emptyList(),
+            )
+        }
     }
 
     // A read that fails keeps what an earlier read found, so a dropped reply does not hide a row.

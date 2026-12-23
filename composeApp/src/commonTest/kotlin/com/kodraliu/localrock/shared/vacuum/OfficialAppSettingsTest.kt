@@ -78,6 +78,10 @@ class OfficialAppSettingsTest {
         assertEquals("High coverage", state.choiceLabel)
         assertEquals(json("""{"status":2}"""), featureSetParamCandidates(state, 2).first())
         assertEquals("Other (0)", read("collision_mode", """{"status":0}""").choiceLabel)
+
+        val threeWay = read("avoid_collision", """{"status":2}""")
+        assertEquals("Sensitive", threeWay.choiceLabel)
+        assertEquals(json("""{"status":1}"""), featureSetParamCandidates(threeWay, 1).first())
     }
 
     @Test

@@ -131,13 +131,13 @@ const val CARPET_MODE_DYNAMIC_LIFT = 3
 const val CARPET_MODE_REFUSED_CODE = -10005
 
 /** Labels for `set_carpet_clean_mode` in value order (0 avoid, 1 rise, 2 vacuum and mop), as the official app names them. */
-fun carpetModeOptions(current: Int, dynamicLiftSeen: Boolean = false): List<String> {
+fun carpetModeOptions(current: Int, dynamicLiftSeen: Boolean = false, supportsDynamicLift: Boolean = false): List<String> {
     val base = listOf("Avoid carpet", "Rise (vacuum only)", "Vacuum and mop (can wet carpet)")
-    return if (current == CARPET_MODE_DYNAMIC_LIFT || dynamicLiftSeen) base + "Dynamic lift" else base
+    return if (current == CARPET_MODE_DYNAMIC_LIFT || dynamicLiftSeen || supportsDynamicLift) base + "Dynamic lift" else base
 }
 
 /** The carpet mode picker's choices, with a note on each mode the robot has refused. */
-fun carpetModeChoices(settings: RobotSettings): List<FeatureChoice> =
-    carpetModeOptions(settings.carpetMode, settings.carpetDynamicLiftSeen).mapIndexed { value, label ->
+fun carpetModeChoices(settings: RobotSettings, supportsDynamicLift: Boolean = false): List<FeatureChoice> =
+    carpetModeOptions(settings.carpetMode, settings.carpetDynamicLiftSeen, supportsDynamicLift).mapIndexed { value, label ->
         FeatureChoice(value, label, if (value in settings.carpetModesRefused) "This robot doesn't accept this mode" else null)
     }
