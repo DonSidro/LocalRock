@@ -23,6 +23,9 @@ class DeviceListViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _removingDuid = MutableStateFlow<String?>(null)
+    val removingDuid: StateFlow<String?> = _removingDuid.asStateFlow()
+
     init { refresh() }
 
     fun refresh() {
@@ -36,6 +39,23 @@ class DeviceListViewModel(
                 _error.value = e.message ?: "Failed to load devices"
             } finally {
                 _refreshing.value = false
+            }
+        }
+    }
+
+    fun removeDevice(duid: String, onRemoved: () -> Unit = {}) {
+        if (_removingDuid.value != null) return
+        viewModelScope.launch {
+            _removingDuid.value = duid
+            _error.value = null
+            try {
+                container.deviceRepository.removeDevice(duid)
+                container.appSettings.clearDeviceData(duid)
+                onRemoved()
+            } catch (e: Throwable) {
+                _error.value = e.message ?: "Failed to remove robot"
+            } finally {
+                _removingDuid.value = null
             }
         }
     }

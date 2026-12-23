@@ -13,6 +13,7 @@ import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.model.SceneRunResult
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.header
@@ -22,6 +23,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.parameters
 import io.ktor.http.HttpHeaders
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
@@ -123,6 +125,19 @@ class DeviceApi(private val client: HttpClient) {
             throw DeviceApiException(resp.status.value, "Firmware check unavailable (HTTP ${resp.status.value})")
         }
         return resp.body<FirmwareOtaResponse>().result
+    }
+
+    /** Unregisters a robot on the server so it no longer appears in the home inventory. */
+    suspend fun deleteDevice(duid: String) {
+        val data = client.delete("/user/devices/${duid.encodeURLPathPart()}").unwrapData<JsonObject>()
+        val deleted = (data["deleted"] as? JsonPrimitive)?.content == "true"
+        if (!deleted) {
+            // Older servers route DELETE /user/devices/{duid} to get_device and return HTTP 200 with device details.
+            throw DeviceApiException(
+                501,
+                "This server does not support removing robots yet. Update local_roborock_server and try again.",
+            )
+        }
     }
 }
 

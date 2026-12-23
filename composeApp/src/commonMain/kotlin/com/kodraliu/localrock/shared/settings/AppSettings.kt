@@ -127,6 +127,21 @@ class AppSettings(private val settings: Settings) {
         _lastOpenedDuid.value = duid
     }
 
+    /** Clears locally stored per-robot preferences when a robot is removed from the server. */
+    fun clearDeviceData(duid: String) {
+        if (_lastOpenedDuid.value == duid) {
+            settings.remove(KEY_LAST_OPENED_DUID)
+            _lastOpenedDuid.value = null
+        }
+        settings.remove("camera_pin_$duid")
+        settings.remove("map_rotation_$duid")
+        settings.remove("map_3d_$duid")
+        settings.remove("map_3d_yaw_$duid")
+        settings.remove("map_3d_tilt_$duid")
+        val cleanOrderPrefix = "clean_order_${duid}_"
+        settings.keys.filter { it.startsWith(cleanOrderPrefix) }.forEach { settings.remove(it) }
+    }
+
     /** Robot alerts as a whole. Off until asked for: turning them on needs the notification permission. */
     private val _notifyEnabled = MutableStateFlow(settings.getBoolean(KEY_NOTIFY_ENABLED, false))
     val notifyEnabled: StateFlow<Boolean> = _notifyEnabled.asStateFlow()

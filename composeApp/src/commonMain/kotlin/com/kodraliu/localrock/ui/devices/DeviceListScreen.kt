@@ -2,6 +2,7 @@ package com.kodraliu.localrock.ui.devices
 
 import com.kodraliu.localrock.ui.exceptBottom
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -70,6 +72,7 @@ fun DeviceListScreen(
     onDeviceClick: (Device) -> Unit,
     onAddVacuum: () -> Unit,
     onPairDevice: (String) -> Unit = {},
+    onDeviceRemoved: () -> Unit = {},
 ) {
     val devices by viewModel.devices.collectAsState()
     val unpaired by viewModel.unpaired.collectAsState()
@@ -77,8 +80,10 @@ fun DeviceListScreen(
     val reachability by viewModel.reachability.collectAsState()
     val refreshing by viewModel.refreshing.collectAsState()
     val error by viewModel.error.collectAsState()
+    val removingDuid by viewModel.removingDuid.collectAsState()
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
+    var deviceToRemove by remember { mutableStateOf<Device?>(null) }
 
     Scaffold(
         topBar = {
@@ -163,7 +168,10 @@ fun DeviceListScreen(
                                 model = productDisplayName(products[device.duid]).orEmpty(),
                                 reachability = reachability[device.duid],
                                 unpaired = device.duid in unpaired && vacuumPairingSupported,
+                                removing = removingDuid == device.duid,
+                                actionsEnabled = removingDuid == null,
                                 onClick = { if (device.duid in unpaired && vacuumPairingSupported) onPairDevice(device.duid) else onDeviceClick(device) },
+                                onRemoveClick = { deviceToRemove = device },
                             )
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(80.dp)) }
@@ -185,6 +193,27 @@ fun DeviceListScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    deviceToRemove?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deviceToRemove = null },
+            title = { Text("Remove ${target.name}?") },
+            text = {
+                Text("This removes the robot from your local Roborock server and clears its saved settings in this app. You can add it again later.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deviceToRemove = null
+                    viewModel.removeDevice(target.duid, onRemoved = onDeviceRemoved)
+                }) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deviceToRemove = null }) { Text("Cancel") }
             },
         )
     }
@@ -262,7 +291,16 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun DeviceCard(device: Device, model: String, reachability: Reachability?, unpaired: Boolean, onClick: () -> Unit) {
+private fun DeviceCard(
+    device: Device,
+    model: String,
+    reachability: Reachability?,
+    unpaired: Boolean,
+    removing: Boolean,
+    actionsEnabled: Boolean,
+    onClick: () -> Unit,
+    onRemoveClick: () -> Unit,
+) {
     // Without a local key there is nothing to talk to, so say that instead of silently ignoring taps.
     val notPaired = device.localKey == null
     // The robot's own answer wins; the server's flag is only used when the robot could not be asked.
@@ -284,82 +322,120 @@ private fun DeviceCard(device: Device, model: String, reachability: Reachability
         online -> "Online"
         else -> "Offline"
     }
+    var showMenu by remember { mutableStateOf(false) }
 
     Surface(
-        onClick = onClick,
-        enabled = !notPaired || unpaired,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // A per-robot state badge is more useful here than repeating the app icon on every row.
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (online && !notPaired && !unpaired) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier.size(48.dp),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = (!notPaired || unpaired) && actionsEnabled, onClick = onClick)
+                    .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        RobotVacuum,
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp),
-                        tint = if (online && !notPaired && !unpaired) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    device.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (model.isNotEmpty()) {
-                    Text(
-                        model,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(top = 3.dp),
+                // A per-robot state badge is more useful here than repeating the app icon on every row.
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (online && !notPaired && !unpaired) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Surface(shape = CircleShape, color = statusColor, modifier = Modifier.size(7.dp)) {}
-                    Text(
-                        statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusColor,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            RobotVacuum,
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp),
+                            tint = if (online && !notPaired && !unpaired) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                if (unpaired) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        "This robot has never connected to your server. Tap to pair it.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        device.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                } else if (notPaired) {
-                    Text(
-                        "This robot has no local key yet. Re-run pairing on your server to control it.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (model.isNotEmpty()) {
+                        Text(
+                            model,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 3.dp),
+                    ) {
+                        Surface(shape = CircleShape, color = statusColor, modifier = Modifier.size(7.dp)) {}
+                        Text(
+                            statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                        )
+                    }
+                    if (unpaired) {
+                        Text(
+                            "This robot has never connected to your server. Tap to pair it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (notPaired) {
+                        Text(
+                            "This robot has no local key yet. Re-run pairing on your server to control it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (!notPaired || unpaired) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            if (!notPaired || unpaired) {
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Box(Modifier.padding(end = 6.dp)) {
+                if (removing) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    IconButton(onClick = { showMenu = true }, enabled = actionsEnabled) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Robot options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Remove from server", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onRemoveClick()
+                            },
+                        )
+                    }
+                }
             }
         }
     }

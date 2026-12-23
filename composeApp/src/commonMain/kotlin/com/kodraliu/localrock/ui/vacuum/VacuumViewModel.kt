@@ -569,6 +569,11 @@ class VacuumViewModel(
         if (_voiceInstall.value?.running == false) _voiceInstall.value = null
     }
 
+    suspend fun removeFromServer() {
+        container.deviceRepository.removeDevice(device.duid)
+        container.appSettings.clearDeviceData(device.duid)
+    }
+
     /**
      * Runs a settings change and shows the error if the robot refuses it. Unlike [run] it neither
      * marks the screen busy nor reads the status back, which would be too heavy for a slider; the

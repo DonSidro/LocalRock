@@ -179,6 +179,7 @@ private sealed interface SettingsRoute {
 fun VacuumSettingsScreen(
     viewModel: VacuumViewModel,
     onBack: () -> Unit,
+    onDeviceRemoved: () -> Unit = {},
 ) {
     val videoEnabled by viewModel.videoEnabled.collectAsState()
     val repository = viewModel.repository
@@ -222,6 +223,10 @@ fun VacuumSettingsScreen(
         runCatching { repository.fetchCameraStatusSettings() }
     }
 
+    var showRemoveDialog by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    var removeError by remember { mutableStateOf<String?>(null) }
+
     when (route) {
         SettingsRoute.Root -> SettingsRootScreen(
             modelName = viewModel.modelName,
@@ -264,6 +269,10 @@ fun VacuumSettingsScreen(
             onBetaFeatures = if (!showsBetaFeatures) null else ({
                 route = SettingsRoute.BetaFeatures
             }),
+            onRemoveFromServer = {
+                removeError = null
+                showRemoveDialog = true
+            },
         )
         SettingsRoute.Carpet -> CarpetScreen(
             settings = robotSettings,
@@ -380,6 +389,52 @@ fun VacuumSettingsScreen(
             )
         }
     }
+
+    if (showRemoveDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!removing) showRemoveDialog = false },
+            title = { Text("Remove ${viewModel.deviceName}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This removes the robot from your local Roborock server and clears its saved settings in this app. You can add it again later.")
+                    removeError?.let { msg ->
+                        Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !removing,
+                    onClick = {
+                        removing = true
+                        removeError = null
+                        scope.launch {
+                            try {
+                                viewModel.removeFromServer()
+                                showRemoveDialog = false
+                                onDeviceRemoved()
+                            } catch (e: Throwable) {
+                                removeError = e.message ?: "Failed to remove robot"
+                            } finally {
+                                removing = false
+                            }
+                        }
+                    },
+                ) {
+                    if (removing) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !removing, onClick = { showRemoveDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 
@@ -467,6 +522,7 @@ private fun SettingsRootScreen(
     videoEnabled: Boolean,
     onVideoEnabled: (Boolean) -> Unit,
     onBetaFeatures: (() -> Unit)?,
+    onRemoveFromServer: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -631,6 +687,16 @@ private fun SettingsRootScreen(
                     item {
                         FirmwareUpdateRow(state = firmwareUpdate, onCheck = onCheckUpdate)
                     }
+                }
+                item {
+                    HorizontalDivider(Modifier.padding(top = 12.dp))
+                    SettingsCategoryRow(
+                        icon = Icons.Default.Delete,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        title = "Remove from server",
+                        subtitle = "Unregister this robot from your local server",
+                        onClick = onRemoveFromServer,
+                    )
                 }
             }
         }

@@ -137,6 +137,7 @@ fun AppNavHost() {
                 },
                 onAddVacuum = { navController.navigate(AddVacuum()) },
                 onPairDevice = { duid -> navController.navigate(AddVacuum(duid)) },
+                onDeviceRemoved = { launchedIntoRobot = true },
             )
             // Once after an update, over the first screen that is really the app.
             val release = whatsNewFor(APP_VERSION)
@@ -223,6 +224,10 @@ fun AppNavHost() {
                 VacuumSettingsScreen(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
+                    onDeviceRemoved = {
+                        launchedIntoRobot = true
+                        navController.popBackStack<VacuumGraph>(inclusive = true)
+                    },
                 )
             }
 

@@ -85,7 +85,11 @@ class DeviceRepository(
                     println("[VacLocal] reachability probe for ${device.duid} could not run: ${e.message}")
                     null
                 }
-                _reachability.update { if (verdict == null) it - device.duid else it + (device.duid to verdict) }
+                _reachability.update { current ->
+                    if (_devicesFlow.value.none { it.duid == device.duid }) current - device.duid
+                    else if (verdict == null) current - device.duid
+                    else current + (device.duid to verdict)
+                }
             }
         }
     }
@@ -110,8 +114,19 @@ class DeviceRepository(
         _home.value = home
         _devicesFlow.value = home.devices.sortedForList()
         val productsByDeviceId = home.products.associateBy { it.id }
-        _products.value = home.devices.associate { it.duid to productsByDeviceId[it.productId]!! }
+        _products.value = home.devices.mapNotNull { d -> productsByDeviceId[d.productId]?.let { d.duid to it } }.toMap()
         neverHeard.refresh(home.devices)
+    }
+
+    /** Unregisters [duid] from the server (or removes it locally in demo mode) and prunes cached state. */
+    suspend fun removeDevice(duid: String) {
+        if (!isDemo()) {
+            deviceApi.deleteDevice(duid)
+        }
+        _devicesFlow.update { list -> list.filterNot { it.duid == duid } }
+        _products.update { it - duid }
+        _reachability.update { it - duid }
+        _home.update { current -> current?.copy(devices = current.devices.filterNot { it.duid == duid }) }
     }
 
     /** Create (or look up by name) a cloud room in the current home. */
