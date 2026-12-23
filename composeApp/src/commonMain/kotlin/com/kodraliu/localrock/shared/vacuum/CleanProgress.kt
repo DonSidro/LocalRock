@@ -76,6 +76,24 @@ internal val VacuumStatus.jobActive: Boolean
         state in (CLEANING_STATES + MID_JOB_STATES + setOf(VacuumStateCodes.PAUSED)) && inCleaning != 0
     }
 
+/** `in_cleaning` value reported while a job combines room segments and added extra zones. */
+const val IN_CLEANING_SEGMENT_ZONE = 11
+
+private val SKIPPABLE_STATES = setOf(
+    VacuumStateCodes.CLEANING,
+    VacuumStateCodes.SEGMENT_CLEANING,
+    VacuumStateCodes.ZONED_CLEANING,
+    VacuumStateCodes.PAUSED,
+)
+
+/** True when the user can skip the current room or zone in an active cleaning job. */
+fun VacuumStatus.canSkipCurrentArea(supported: Boolean): Boolean =
+    supported && jobActive && state in SKIPPABLE_STATES
+
+/** True when the user can draw and queue extra zones during an active cleaning job. */
+fun VacuumStatus.canAddExtraZones(supported: Boolean): Boolean =
+    supported && jobActive && state != VacuumStateCodes.SPOT_CLEANING
+
 /**
  * Derive the job progress for the current [status]. Pure, so it is testable without Compose.
  */

@@ -341,12 +341,17 @@ class VacuumRepository(
     suspend fun resumeCleaning(): V1Response {
         val fresh = session.getStatus() ?: throw IllegalStateException("The robot's current task is unavailable")
         _status.update { it.merge(fresh) }
-        return when (fresh.inCleaning) {
-            1 -> session.appStart().requireOk("app_start")
-            2 -> session.sendCommand("resume_zoned_clean").requireOk("resume_zoned_clean")
-            3 -> session.sendCommand("resume_segment_clean").requireOk("resume_segment_clean")
-            else -> throw IllegalStateException("There is no supported cleaning task to resume")
+        val candidates = inCleaningResumeCommands(fresh.inCleaning)
+        if (candidates.isEmpty()) {
+            throw IllegalStateException("There is no supported cleaning task to resume")
         }
+        var lastError: Throwable? = null
+        for (method in candidates) {
+            val response = session.sendCommand(method)
+            if (response.error == null) return response
+            lastError = RobotCommandException(method, response.error)
+        }
+        throw lastError!!
     }
 
 
@@ -611,6 +616,22 @@ class VacuumRepository(
     suspend fun gotoTarget(x: Int, y: Int) { session.appGotoTarget(x, y).requireOk("app_goto_target") }
 
     suspend fun cleanZones(zones: List<ZoneRect>) { session.appZonedClean(zones).requireOk("app_zoned_clean") }
+
+    suspend fun skipCurrentCleaningArea() {
+        session.appSkipCurrentCleaningArea().requireOk(APP_SKIP_CURRENT_CLEANING_AREA)
+        runCatching { fetchMap() }
+    }
+
+    suspend fun addCleanZones(zones: List<ZoneRect>) {
+        require(zones.isNotEmpty()) { "At least one zone is required" }
+        var response = session.appZonedClean(zones)
+        if (response.errorCode() == ACTION_LOCKED_ERROR_CODE) {
+            delay(ACTION_LOCKED_RETRY_DELAY_MS)
+            response = session.appZonedClean(zones)
+        }
+        response.requireOk("app_zoned_clean")
+        runCatching { fetchMap() }
+    }
 
     private val mapEditMutex = Mutex()
 
@@ -1675,6 +1696,9 @@ internal fun VacuumStatus.applyDpsPush(push: Map<Int, JsonElement>): VacuumStatu
         dryStatus = dryStatus,
     )
 }
+
+private const val ACTION_LOCKED_ERROR_CODE = -10003
+private const val ACTION_LOCKED_RETRY_DELAY_MS = 1_500L
 
 /**
  * A number out of a command answer, whatever shape the firmware used: `45`, `[45]`, `{"key": 45}`

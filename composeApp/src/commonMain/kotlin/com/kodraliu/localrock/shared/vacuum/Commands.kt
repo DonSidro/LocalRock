@@ -114,6 +114,23 @@ internal fun zonedCleanParams(zones: List<ZoneRect>): List<JsonElement> = zones.
 suspend fun VacuumSession.appZonedClean(zones: List<ZoneRect>): V1Response =
     sendCommand("app_zoned_clean", zonedCleanParams(zones))
 
+// Decoded from the official Roborock app plugin (skipCurrentCleaningArea) and verified on hardware
+// (python-roborock PR #1061): takes bare {"source": 2}; an empty list is refused with -10007.
+internal const val APP_SKIP_CURRENT_CLEANING_AREA = "app_skip_current_cleaning_area"
+internal val SKIP_CURRENT_CLEANING_AREA_PARAMS: JsonObject =
+    JsonObject(mapOf("source" to JsonPrimitive(2)))
+
+suspend fun VacuumSession.appSkipCurrentCleaningArea(): V1Response =
+    sendCommandRaw(APP_SKIP_CURRENT_CLEANING_AREA, SKIP_CURRENT_CLEANING_AREA_PARAMS)
+
+internal fun inCleaningResumeCommands(inCleaning: Int?): List<String> = when (inCleaning) {
+    1 -> listOf("app_start")
+    2 -> listOf("resume_zoned_clean")
+    3 -> listOf("resume_segment_clean")
+    IN_CLEANING_SEGMENT_ZONE -> listOf("resume_segment_clean", "resume_zoned_clean")
+    else -> emptyList()
+}
+
 suspend fun VacuumSession.getTimer(): V1Response = sendCommand("get_timer")
 
 suspend fun VacuumSession.setTimer(id: String, enabled: Boolean, cron: String): V1Response =

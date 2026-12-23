@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
+import com.kodraliu.localrock.shared.vacuum.ZoneRect
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapPoint
@@ -38,6 +39,8 @@ private val CARPET_FILL = Color(0x40a1887f)     // translucent brown
 private val CARPET_STROKE = Color(0xcca1887f)
 private val THRESHOLD_FILL = Color(0x66ffb300)  // amber, small strips across doorways
 private val THRESHOLD_STROKE = Color(0xffffb300)
+private val ACTIVE_ZONE_FILL = Color(0x284DA3FF)
+private val ACTIVE_ZONE_STROKE = Color(0xFF4DA3FF)
 
 /**
  * The map is the signature surface, so it gets a palette per theme instead of one light bitmap
@@ -518,8 +521,28 @@ internal fun DrawScope.drawRouteAndMarkers(map: ParsedMap, view: MapView, scale:
         transform(view.layerMatrix(0f))
         scale(scale.toFloat(), scale.toFloat(), Offset.Zero)
     }) {
+        if (!faintRoute && map.activeZones.isNotEmpty()) {
+            drawActiveZones(drawContext.canvas, map, map.activeZones)
+        }
         if (map.pathMm.size >= 2) drawPath(drawContext.canvas, map, palette, faint = faintRoute)
         drawMarkers(drawContext.canvas, map, palette, view.yawDegrees, view.squash)
+    }
+}
+
+private fun drawActiveZones(canvas: Canvas, map: ParsedMap, zones: List<ZoneRect>) {
+    val fillPaint = Paint().apply { color = ACTIVE_ZONE_FILL }
+    val strokePaint = Paint().apply {
+        color = ACTIVE_ZONE_STROKE
+        style = PaintingStyle.Stroke
+        strokeWidth = 1.2f
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 2f))
+    }
+    for (zone in zones) {
+        val a = map.mmToCell(zone.x1, zone.y1)
+        val b = map.mmToCell(zone.x2, zone.y2)
+        val rect = Rect(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
+        canvas.drawRect(rect, fillPaint)
+        canvas.drawRect(rect, strokePaint)
     }
 }
 

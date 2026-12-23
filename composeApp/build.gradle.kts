@@ -92,7 +92,7 @@ android {
         applicationId = "com.kodraliu.localrock"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 13
+        versionCode = 14
         versionName = "1.5.0"
     }
     packaging {

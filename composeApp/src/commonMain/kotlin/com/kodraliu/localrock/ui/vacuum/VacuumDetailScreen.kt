@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.BatteryUnknown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Battery1Bar
@@ -74,6 +76,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WaterDrop
@@ -183,6 +186,8 @@ import com.kodraliu.localrock.shared.vacuum.VacuumRepository
 import com.kodraliu.localrock.shared.vacuum.VacuumStateCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumStatus
 import com.kodraliu.localrock.shared.vacuum.WaterBoxMode
+import com.kodraliu.localrock.shared.vacuum.canAddExtraZones
+import com.kodraliu.localrock.shared.vacuum.canSkipCurrentArea
 import com.kodraliu.localrock.shared.vacuum.isCustomizeModeSet
 import com.kodraliu.localrock.shared.vacuum.isSmartModeSet
 import com.kodraliu.localrock.shared.vacuum.mapNameBlocker
@@ -192,6 +197,7 @@ import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.modelSubtitle
+import com.kodraliu.localrock.shared.vacuum.map.roomAtMm
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import com.kodraliu.localrock.ui.AppColors
 import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
@@ -284,6 +290,8 @@ fun VacuumDetailScreen(
     val supportsVacuumThenMopRepeat by viewModel.supportsVacuumThenMopRepeat.collectAsState()
     val supportsCleanEfficiency by viewModel.supportsCleanEfficiency.collectAsState()
     val supportsPetSearch by viewModel.supportsPetSearch.collectAsState()
+    val supportsSkipCleanArea by viewModel.supportsSkipCleanArea.collectAsState()
+    val supportsAddCleanZones by viewModel.supportsAddCleanZones.collectAsState()
     val liveMap by viewModel.repository.parsedMap.collectAsState()
     val lastKnown by viewModel.lastKnown.collectAsState()
     val lastKnownMap by viewModel.lastKnownMap.collectAsState()
@@ -326,14 +334,20 @@ fun VacuumDetailScreen(
     val mapViewport = remember { LiveMapViewport() }
 
 
-    val sessionRoomNames = remember(sessionRoomIds, status.state, parsedMap) {
-        if (status.state == VacuumStateCodes.SEGMENT_CLEANING && sessionRoomIds.isNotEmpty()) {
-            val byId = parsedMap?.rooms?.associateBy { it.id } ?: emptyMap()
-            sessionRoomIds.map { id -> byId[id]?.name ?: "Room $id" }
-        } else {
+    val sessionRoomNames = remember(sessionRoomIds, cleanProgress.jobActive, status.state, parsedMap) {
+        if (!cleanProgress.jobActive) {
             emptyList()
+        } else {
+            val activeIds = parsedMap?.activeRoomIds?.takeIf { it.isNotEmpty() }
+                ?: sessionRoomIds.takeIf { status.state == VacuumStateCodes.SEGMENT_CLEANING }.orEmpty()
+            val byId = parsedMap?.rooms?.associateBy { it.id } ?: emptyMap()
+            activeIds.map { id -> byId[id]?.name ?: "Room $id" }
         }
     }
+    val canSkip = status.canSkipCurrentArea(supportsSkipCleanArea)
+    val canAddZone = status.canAddExtraZones(supportsAddCleanZones)
+    val currentRoomName = remember(parsedMap) { parsedMap?.robotMm?.let { parsedMap.roomAtMm(it) }?.name }
+    var confirmSkip by remember { mutableStateOf(false) }
 
     LaunchedEffect(status.cleanArea) {
         if ((status.cleanArea ?: 0L) > 0L) lastCleanArea = status.cleanArea
@@ -408,6 +422,31 @@ fun VacuumDetailScreen(
                 }) { Text("Start") }
             },
             dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (confirmSkip) {
+        AlertDialog(
+            onDismissRequest = { confirmSkip = false },
+            title = {
+                Text(
+                    if (currentRoomName != null && status.state != VacuumStateCodes.ZONED_CLEANING) {
+                        "Skip $currentRoomName?"
+                    } else {
+                        "Skip current area?"
+                    }
+                )
+            },
+            text = {
+                Text("The robot will stop cleaning the current area and move on to the next room or zone in this job.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSkip = false
+                    viewModel.run("Skipping ${currentRoomName ?: "current area"}") { it.skipCurrentCleaningArea() }
+                }) { Text("Skip") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSkip = false }) { Text("Cancel") } },
         )
     }
 
@@ -631,6 +670,8 @@ fun VacuumDetailScreen(
             status = status,
             busy = busy,
             selectedRoomCount = selectedRoomIds.size,
+            canSkip = canSkip,
+            canAddZone = canAddZone,
             onClean = {
                 sessionRoomIds = emptyList()
                 val order = viewModel.defaultCleanOrder()
@@ -653,6 +694,8 @@ fun VacuumDetailScreen(
                 sessionRoomIds = emptyList()
                 viewModel.run("Returning to dock") { it.dock() }
             },
+            onSkip = { confirmSkip = true },
+            onAddZone = onZoneClean,
             onCleaningMode = { panel = DetailPanel.CleaningMode },
             onMore = { panel = DetailPanel.More },
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
@@ -1482,6 +1525,8 @@ private fun ControlBar(
     status: VacuumStatus,
     busy: Boolean,
     selectedRoomCount: Int,
+    canSkip: Boolean,
+    canAddZone: Boolean,
     onClean: () -> Unit,
     onCleanRooms: () -> Unit,
     onClearSelection: () -> Unit,
@@ -1489,6 +1534,8 @@ private fun ControlBar(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onDock: () -> Unit,
+    onSkip: () -> Unit,
+    onAddZone: () -> Unit,
     onCleaningMode: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1499,6 +1546,7 @@ private fun ControlBar(
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1520,6 +1568,26 @@ private fun ControlBar(
                     Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                 },
             )
+            if (canSkip) {
+                AssistChip(
+                    onClick = onSkip,
+                    enabled = !busy,
+                    label = { Text("Skip") },
+                    leadingIcon = {
+                        Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                )
+            }
+            if (canAddZone) {
+                AssistChip(
+                    onClick = onAddZone,
+                    enabled = !busy,
+                    label = { Text("Add zone") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                )
+            }
             // Tapping rooms on the map used to have no visible consequence. The selection now
             // surfaces here and retargets the primary action.
             if (selectedRoomCount > 0) {

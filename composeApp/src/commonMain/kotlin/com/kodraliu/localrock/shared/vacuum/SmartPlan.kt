@@ -13,6 +13,11 @@ private const val SMART_CLEAN_MODE_SET_BIT = 55
 /** Bit index of water slide mode (python-roborock NewFeatureStrBit.WATER_SLIDE_MODE). */
 private const val WATER_SLIDE_MODE_BIT = 106
 
+/** Bit indexes of dynamic mid-job skip and extra zone addition (python-roborock device_features.py). */
+private const val DYNAMICALLY_SKIP_CLEAN_ZONE_BIT = 25
+private const val DYNAMICALLY_ADD_CLEAN_ZONES_BIT = 26
+private const val MULTI_SKIP_CLEAN_BIT = 161
+
 /**
  * Reads bit [bit] of the hex `newFeatureSet` string, counting from its last character.
  * Port of python-roborock's DeviceFeatures.from_feature_flags; anything malformed reads as false.
@@ -48,6 +53,14 @@ fun isSmartPlanSupported(newFeatureSet: String?): Boolean = newFeatureBit(newFea
 
 /** Water slide robots use their own water codes (221-250) and may not accept 201-203. */
 fun isWaterSlideSupported(newFeatureSet: String?): Boolean = newFeatureBit(newFeatureSet, WATER_SLIDE_MODE_BIT)
+
+/** True when the robot advertises mid-job area skipping (`app_skip_current_cleaning_area`). */
+fun isSkipCleanAreaSupported(newFeatureSet: String?): Boolean =
+    newFeatureBit(newFeatureSet, DYNAMICALLY_SKIP_CLEAN_ZONE_BIT) || newFeatureBit(newFeatureSet, MULTI_SKIP_CLEAN_BIT)
+
+/** True when the robot supports adding extra zones during an active clean job. */
+fun isAddCleanZonesSupported(newFeatureSet: String?): Boolean =
+    newFeatureBit(newFeatureSet, DYNAMICALLY_ADD_CLEAN_ZONES_BIT)
 
 /** SmartPlan is on if any of the three values is its smart code (python-roborock is_smart_mode_set). */
 fun isSmartModeSet(fanPower: Int?, waterBoxMode: Int?, mopMode: Int?): Boolean =

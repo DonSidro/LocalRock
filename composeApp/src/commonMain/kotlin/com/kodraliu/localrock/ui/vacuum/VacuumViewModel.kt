@@ -31,9 +31,11 @@ import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.toCleanProgress
 import com.kodraliu.localrock.shared.vacuum.VacuumErrorCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
+import com.kodraliu.localrock.shared.vacuum.isAddCleanZonesSupported
 import com.kodraliu.localrock.shared.vacuum.isMatterSupported
 import com.kodraliu.localrock.shared.vacuum.isPetSearchSupported
 import com.kodraliu.localrock.shared.vacuum.isPetSnapshotSupported
+import com.kodraliu.localrock.shared.vacuum.isSkipCleanAreaSupported
 import com.kodraliu.localrock.shared.vacuum.isSmartPlanSupported
 import com.kodraliu.localrock.shared.vacuum.isWaterSlideSupported
 import com.kodraliu.localrock.shared.vacuum.newFeatureBit
@@ -132,6 +134,12 @@ class VacuumViewModel(
     val supportsVoiceAssistant: StateFlow<Boolean> = newFeatureSet
         .map { isVoiceAssistantSupported(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, isVoiceAssistantSupported(serverFeatureSet))
+    val supportsSkipCleanArea: StateFlow<Boolean> = newFeatureSet
+        .map { isSkipCleanAreaSupported(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isSkipCleanAreaSupported(serverFeatureSet))
+    val supportsAddCleanZones: StateFlow<Boolean> = newFeatureSet
+        .map { isAddCleanZonesSupported(it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isAddCleanZonesSupported(serverFeatureSet))
     val voice = VoiceAssistant(repository.session)
     val status = repository.status
 

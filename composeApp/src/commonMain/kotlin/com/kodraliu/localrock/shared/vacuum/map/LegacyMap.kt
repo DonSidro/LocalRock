@@ -1,5 +1,7 @@
 package com.kodraliu.localrock.shared.vacuum.map
 
+import com.kodraliu.localrock.shared.vacuum.ZoneRect
+
 
 fun parseLegacyMap(bytes: ByteArray): ParsedMap {
     if (bytes.size < 20) throw MapParseException("Legacy map too short (${bytes.size} bytes)")
@@ -34,6 +36,8 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
     var patrolTaskId: Long? = null
     var zoneBlock: Triple<Int, Int, Int>? = null
     var eraserZones: List<MapZone> = emptyList()
+    var activeZones: List<ZoneRect> = emptyList()
+    var activeRoomIds: List<Int> = emptyList()
 
     var off = headerLen
     while (off + 8 <= bytes.size) {
@@ -139,6 +143,10 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
                 patrolTaskId = u32(bytes, off + 8).toLong() and 0xFFFFFFFFL
                 patrolPoints = parsePatrolPoints(bytes, off + blockHeaderLen, u32(bytes, off + 12), blockDataLen)
             }
+            BLOCK_CURRENTLY_CLEANED_ZONES ->
+                activeZones = parseActiveZones(bytes, off, blockHeaderLen, blockDataLen)
+            BLOCK_CURRENTLY_CLEANED_BLOCKS ->
+                activeRoomIds = parseActiveRooms(bytes, off, blockHeaderLen, blockDataLen)
             BLOCK_ZONE_LINES -> zoneBlock = Triple(off, blockHeaderLen, blockDataLen)
             BLOCK_ERASER_ZONES -> eraserZones = parseEraserZones(bytes, off, blockHeaderLen, blockDataLen)
             in UNMODELED_RESTRICTION_BLOCKS ->
@@ -242,6 +250,8 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
         carpetMask = carpetMask?.takeIf { it.size == grid.size },
         zoneLines = zoneLines,
         eraserZones = eraserZones,
+        activeZones = activeZones,
+        activeRoomIds = activeRoomIds,
     )
 }
 
@@ -385,9 +395,35 @@ private const val MAGIC_1 = 0x72.toByte()
 /** Rows either side of a room's label that its width is read over. */
 private const val LABEL_SPAN_ROWS = 8
 
+private fun parseActiveZones(bytes: ByteArray, off: Int, headerLen: Int, dataLen: Int): List<ZoneRect> {
+    val count = minOf(entryCount(bytes, off, headerLen, dataLen), dataLen / 8)
+    val body = off + headerLen
+    return List(count) { i ->
+        val p = body + i * 8
+        val ax = u16(bytes, p)
+        val ay = u16(bytes, p + 2)
+        val bx = u16(bytes, p + 4)
+        val by = u16(bytes, p + 6)
+        ZoneRect(
+            x1 = minOf(ax, bx),
+            y1 = minOf(ay, by),
+            x2 = maxOf(ax, bx),
+            y2 = maxOf(ay, by),
+        )
+    }
+}
+
+private fun parseActiveRooms(bytes: ByteArray, off: Int, headerLen: Int, dataLen: Int): List<Int> {
+    val count = minOf(entryCount(bytes, off, headerLen, dataLen), dataLen)
+    val body = off + headerLen
+    return List(count) { i -> bytes[body + i].toInt() and 0xff }
+}
+
 private const val BLOCK_CHARGER = 1
 private const val BLOCK_IMAGE = 2
 private const val BLOCK_PATH = 3
+private const val BLOCK_CURRENTLY_CLEANED_ZONES = 6
+private const val BLOCK_CURRENTLY_CLEANED_BLOCKS = 11
 private const val BLOCK_CARPET_MAP = 17    // one byte per image cell, 1 on carpet
 private const val BLOCK_MOP_PATH = 18      // one flag byte per path point
 private const val BLOCK_ROBOT_POSITION = 8

@@ -12,7 +12,7 @@ class CameraCleaningTest {
         }
     }
     @Test fun resumePreservesWholeHomeRoomAndZoneTasks() {
-        for ((scope, method) in mapOf(1 to "app_start", 2 to "resume_zoned_clean", 3 to "resume_segment_clean")) {
+        for ((scope, method) in mapOf(1 to "app_start", 2 to "resume_zoned_clean", 3 to "resume_segment_clean", 11 to "resume_segment_clean")) {
             assertEquals(CameraCleaningAction.RESUME, cameraCleaningAction(10, scope, 0))
             assertEquals(method, cameraCleaningCommand(CameraCleaningAction.RESUME, 10, scope, 0))
         }

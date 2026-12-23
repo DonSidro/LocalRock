@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.kodraliu.localrock.shared.vacuum.ZoneRect
+import com.kodraliu.localrock.shared.vacuum.canAddExtraZones
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import androidx.compose.ui.geometry.Rect
 
@@ -70,11 +71,18 @@ fun ZoneCleanScreen(
 ) {
     val parsedMap by viewModel.repository.parsedMap.collectAsState()
     val busy by viewModel.busy.collectAsState()
+    val status by viewModel.status.collectAsState()
+    val supportsAddCleanZones by viewModel.supportsAddCleanZones.collectAsState()
+    val addingToJob = status.canAddExtraZones(supportsAddCleanZones)
     var zones by remember { mutableStateOf<List<ZoneRect>>(emptyList()) }
     var passes by remember { mutableIntStateOf(1) }
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragCurrent by remember { mutableStateOf<Offset?>(null) }
     var sent by remember { mutableStateOf(false) }
+
+    LaunchedEffect(sent, addingToJob) {
+        if (sent && addingToJob) onBack()
+    }
     // The zone tapped for editing, and the move or corner drag on it in progress.
     var selected by remember { mutableStateOf<Int?>(null) }
     var edit by remember { mutableStateOf<ZoneDrag?>(null) }
@@ -87,7 +95,7 @@ fun ZoneCleanScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Zone Clean") },
+                title = { Text(if (addingToJob) "Add Zone" else "Zone Clean") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
@@ -105,11 +113,18 @@ fun ZoneCleanScreen(
                     if (zones.isNotEmpty() && !sent) {
                         TextButton(enabled = !busy, onClick = {
                             val selectedZones = zones.map { it.copy(times = passes) }
-                            viewModel.run {
-                                it.cleanZones(selectedZones)
-                                sent = true
+                            if (addingToJob) {
+                                viewModel.run("Extra zone added") {
+                                    it.addCleanZones(selectedZones)
+                                    sent = true
+                                }
+                            } else {
+                                viewModel.run {
+                                    it.cleanZones(selectedZones)
+                                    sent = true
+                                }
                             }
-                        }) { Text("Start") }
+                        }) { Text(if (addingToJob) "Add" else "Start") }
                     }
                 },
             )
@@ -135,6 +150,7 @@ fun ZoneCleanScreen(
                 val pm = parsedMap!!
                 val bitmap = rememberMapBitmap(pm, floorPlan = false)
                 val zoneColor = MaterialTheme.colorScheme.primary
+                val existingZoneColor = MaterialTheme.colorScheme.secondary
 
                 // Whole map, centred, when the map first shows or changes size. A view that only changes
                 // size (rotation, or the hint below changing length) keeps the user's zoom (#101).
@@ -281,6 +297,31 @@ fun ZoneCleanScreen(
 
                             val strokePx = (2.dp.toPx() / mapScale).coerceAtLeast(1f)
 
+                            if (addingToJob && pm.activeZones.isNotEmpty()) {
+                                for (active in pm.activeZones) {
+                                    val a = pm.mmToCanvas(active.x1, active.y1, content.width, content.height)
+                                    val b = pm.mmToCanvas(active.x2, active.y2, content.width, content.height)
+                                    val left = minOf(a.x, b.x)
+                                    val top = minOf(a.y, b.y)
+                                    val w = maxOf(a.x, b.x) - left
+                                    val h = maxOf(a.y, b.y) - top
+                                    drawRect(
+                                        color = existingZoneColor.copy(alpha = 0.16f),
+                                        topLeft = Offset(left, top),
+                                        size = Size(w, h),
+                                    )
+                                    drawRect(
+                                        color = existingZoneColor,
+                                        topLeft = Offset(left, top),
+                                        size = Size(w, h),
+                                        style = Stroke(
+                                            width = strokePx,
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f / mapScale, 6f / mapScale)),
+                                        ),
+                                    )
+                                }
+                            }
+
                             val handleRadius = 7.dp.toPx() / mapScale
                             for ((index, zone) in zones.withIndex()) {
                                 val a = pm.mmToCanvas(zone.x1, zone.y1, content.width, content.height)
@@ -349,10 +390,18 @@ fun ZoneCleanScreen(
                 }
                 Text(
                     text = when {
-                        sent -> "Zone cleaning started!"
+                        sent -> if (addingToJob) "Extra zone added!" else "Zone cleaning started!"
                         selected != null -> "Drag the zone to move it · Drag a corner to resize · Tap elsewhere when done"
-                        zones.isNotEmpty() -> "${zones.size} zone(s) · ${passes}× — tap a zone to change it, or Start to begin"
-                        else -> "Drag to draw a zone · Two fingers to zoom and move · Double-tap to reset the view"
+                        zones.isNotEmpty() -> if (addingToJob) {
+                            "${zones.size} extra zone(s) · ${passes}× — tap a zone to change it, or Add to queue"
+                        } else {
+                            "${zones.size} zone(s) · ${passes}× — tap a zone to change it, or Start to begin"
+                        }
+                        else -> if (addingToJob) {
+                            "Drag to draw an extra zone to add to the current clean · Two fingers to zoom and move"
+                        } else {
+                            "Drag to draw a zone · Two fingers to zoom and move · Double-tap to reset the view"
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,

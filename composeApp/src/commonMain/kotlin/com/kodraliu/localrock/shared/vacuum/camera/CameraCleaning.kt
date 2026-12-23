@@ -13,14 +13,14 @@ fun cameraCleaningAction(state: Int?, inCleaning: Int?, errorCode: Int?): Camera
         VacuumStateCodes.CLEANING, VacuumStateCodes.ZONED_CLEANING,
         VacuumStateCodes.SEGMENT_CLEANING, VacuumStateCodes.SPOT_CLEANING -> CameraCleaningAction.PAUSE
         VacuumStateCodes.PAUSED -> when (inCleaning) {
-            1, 2, 3 -> CameraCleaningAction.RESUME
+            1, 2, 3, 11 -> CameraCleaningAction.RESUME
             0 -> CameraCleaningAction.START
             else -> null
         }
         VacuumStateCodes.IDLE, VacuumStateCodes.CHARGER_DISCONNECTED, VacuumStateCodes.NOT_CHARGING,
         VacuumStateCodes.CHARGING, VacuumStateCodes.CHARGING_COMPLETE -> when (inCleaning) {
             0 -> CameraCleaningAction.START
-            1, 2, 3 -> CameraCleaningAction.RESUME
+            1, 2, 3, 11 -> CameraCleaningAction.RESUME
             else -> null
         }
         else -> null
@@ -36,7 +36,7 @@ internal fun cameraCleaningCommand(requested: CameraCleaningAction, state: Int?,
         CameraCleaningAction.RESUME -> when (inCleaning) {
             1 -> "app_start"
             2 -> "resume_zoned_clean"
-            3 -> "resume_segment_clean"
+            3, 11 -> "resume_segment_clean"
             else -> null
         }
     }
