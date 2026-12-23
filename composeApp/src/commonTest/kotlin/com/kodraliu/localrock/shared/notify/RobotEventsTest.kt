@@ -178,6 +178,33 @@ class RobotEventsTest {
     }
 
     @Test
+    fun pet_found_notification_respects_robot_alerts_switch() {
+        val posted = mutableListOf<RobotNotification>()
+        val notifier = object : RobotNotifier {
+            override fun post(notification: RobotNotification) {
+                posted += notification
+            }
+            override fun showProgress(progress: RobotProgress) = Unit
+            override fun clearProgress(duid: String) = Unit
+        }
+        val photo = byteArrayOf(1, 2, 3)
+
+        postPetFoundNotification(notifyEnabled = false, notifier = notifier, duid = "d1", deviceName = "S8", imageBytes = photo)
+        assertEquals(emptyList(), posted)
+
+        postPetFoundNotification(notifyEnabled = true, notifier = notifier, duid = "d1", deviceName = "S8", imageBytes = photo)
+        assertEquals(1, posted.size)
+        val sent = posted.single()
+        assertEquals("d1", sent.duid)
+        assertEquals("Pet found!", sent.title)
+        assertEquals("S8 spotted a pet and snapped a photo.", sent.body)
+        assertEquals(false, sent.alert)
+        assertEquals(false, sent.upkeep)
+        assertEquals("d1-finished", sent.slot)
+        assertEquals(photo, sent.imageBytes)
+    }
+
+    @Test
     fun a_problem_already_there_when_watching_starts_is_current() {
         assertEquals(
             RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY),

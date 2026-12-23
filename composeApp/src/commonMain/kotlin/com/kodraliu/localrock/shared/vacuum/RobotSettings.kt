@@ -6,6 +6,55 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlin.math.abs
 
+const val CAMERA_BIT_ENABLED = 1 shl 0                 // 1: camera enabled
+const val CAMERA_BIT_PET_MODE = 1 shl 1                // 2: "I have pets" / Pet mode (required for Find my pet)
+const val CAMERA_BIT_PET_ALERT_SHOWN = 1 shl 7         // 128: pet mode alert acknowledged
+const val CAMERA_BIT_OBSTACLE_PHOTOS = 1 shl 10        // 1024: save obstacle photos to map
+const val CAMERA_BIT_OBSTACLE_PHOTO_PRIVACY = 1 shl 11 // 2048: obstacle photo privacy consent
+const val CAMERA_BIT_PET_SNAPSHOT = 1 shl 14           // 16384: save pet snapshots during cleans & Find my pet
+private const val CAMERA_WRITABLE_MASK = (1 shl 15) - 1 // bit 15 is read-only
+
+fun withPetModeEnabled(current: Int, enabled: Boolean): Int {
+    var next = current and CAMERA_WRITABLE_MASK
+    if (enabled) {
+        next = next or CAMERA_BIT_PET_MODE or CAMERA_BIT_PET_ALERT_SHOWN
+        if ((next and CAMERA_BIT_OBSTACLE_PHOTOS) != 0) {
+            next = next or CAMERA_BIT_PET_SNAPSHOT
+        }
+    } else {
+        next = next and CAMERA_BIT_PET_MODE.inv() and CAMERA_BIT_PET_SNAPSHOT.inv()
+    }
+    return next
+}
+
+fun withObstaclePhotosEnabled(current: Int, enabled: Boolean, grantPrivacyConsent: Boolean = false): Int {
+    var next = current and CAMERA_WRITABLE_MASK
+    if (enabled) {
+        if (grantPrivacyConsent) {
+            next = next or CAMERA_BIT_OBSTACLE_PHOTO_PRIVACY
+        }
+        require((next and CAMERA_BIT_OBSTACLE_PHOTO_PRIVACY) != 0) {
+            "Obstacle photo privacy consent is required before enabling obstacle photos"
+        }
+        next = next or CAMERA_BIT_OBSTACLE_PHOTOS
+    } else {
+        next = next and CAMERA_BIT_OBSTACLE_PHOTOS.inv() and CAMERA_BIT_PET_SNAPSHOT.inv()
+    }
+    return next
+}
+
+fun withPetSnapshotEnabled(current: Int, enabled: Boolean): Int {
+    var next = current and CAMERA_WRITABLE_MASK
+    if (enabled) {
+        if ((next and CAMERA_BIT_PET_MODE) != 0 && (next and CAMERA_BIT_OBSTACLE_PHOTOS) != 0) {
+            next = next or CAMERA_BIT_PET_SNAPSHOT
+        }
+    } else {
+        next = next and CAMERA_BIT_PET_SNAPSHOT.inv()
+    }
+    return next
+}
+
 data class RobotSettings(
     val volume: Int = 50,
     val childLock: Boolean = false,
@@ -15,7 +64,18 @@ data class RobotSettings(
     val carpetDynamicLiftSeen: Boolean = false,
     /** Carpet modes the robot refused as a bad value (-10005), so the picker can say this robot doesn't take them (#35). */
     val carpetModesRefused: Set<Int> = emptySet(),
-)
+    /** Raw `get_camera_status` bitmask when the robot has an AI camera (null on non-camera models). */
+    val cameraStatus: Int? = null,
+) {
+    val petModeEnabled: Boolean
+        get() = cameraStatus != null && (cameraStatus and CAMERA_BIT_PET_MODE) != 0
+    val obstaclePhotosEnabled: Boolean
+        get() = cameraStatus != null && (cameraStatus and CAMERA_BIT_OBSTACLE_PHOTOS) != 0
+    val obstaclePhotoPrivacyAgreed: Boolean
+        get() = cameraStatus != null && (cameraStatus and CAMERA_BIT_OBSTACLE_PHOTO_PRIVACY) != 0
+    val petSnapsEnabled: Boolean
+        get() = cameraStatus != null && (cameraStatus and CAMERA_BIT_PET_SNAPSHOT) != 0
+}
 
 /** The levels the volume picker offers, as change_sound_volume values (0-100). */
 val VolumeLevels = listOf(0 to "Off", 30 to "Low", 60 to "Medium", 100 to "High")
