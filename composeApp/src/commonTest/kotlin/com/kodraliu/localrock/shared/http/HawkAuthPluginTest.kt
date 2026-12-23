@@ -1,9 +1,11 @@
 package com.kodraliu.localrock.shared.http
 
+import com.kodraliu.localrock.shared.auth.Hawk
 import com.kodraliu.localrock.shared.auth.HawkCreds
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.delete
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -72,6 +74,13 @@ class HawkAuthPluginTest {
         var auth: String? = null
         client { auth = it }.post("/user/scene/42/execute")
         assertEquals("X48lQ9deBiTvJy6d/0jLhSObKeZr72IlvtijWz9hT0M=", macOf(auth))
+    }
+
+    @Test
+    fun bodyless_delete_is_signed_with_an_empty_body() = runTest {
+        var auth: String? = null
+        client { auth = it }.delete("/user/devices/duid-1")
+        assertEquals(Hawk.mac(creds, "/user/devices/duid-1", 1_700_000_000L, "abcdef0123456789"), macOf(auth))
     }
 
     @Test

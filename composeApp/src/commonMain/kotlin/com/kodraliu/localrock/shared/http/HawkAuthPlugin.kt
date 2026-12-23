@@ -44,17 +44,18 @@ val HawkAuth = createClientPlugin("HawkAuth", ::HawkAuthConfig) {
         val path = Url(request.url.buildString()).encodedPath
         if (isHawkPublicPath(path)) return@onRequest
         val creds = credsProvider() ?: return@onRequest
-        // GETs and bodyless POSTs have no body. The only other body signed is a url-encoded form,
-        // hashed as sorted k=v pairs exactly like local_roborock_server's _process_extra_hawk_values;
-        // anything else would be signed wrongly, so fail instead of sending a request the server
-        // will reject.
+        // GETs, bodyless POSTs, and bodyless DELETEs have no body. The only other body signed is
+        // a url-encoded form, hashed as sorted k=v pairs exactly like local_roborock_server's
+        // _process_extra_hawk_values; anything else would be signed wrongly, so fail instead of
+        // sending a request the server will reject.
         val payload = when {
             request.method == HttpMethod.Get -> HawkPayload.None
             request.method == HttpMethod.Post && request.body is EmptyContent -> HawkPayload.None
+            request.method == HttpMethod.Delete && request.body is EmptyContent -> HawkPayload.None
             request.method == HttpMethod.Post && request.body is FormDataContent ->
                 HawkPayload.Form(formPairs((request.body as FormDataContent).formData))
             else -> error(
-                "HawkAuthPlugin signs GETs and url-encoded form POSTs only; ${request.method.value} on $path is neither"
+                "HawkAuthPlugin signs GETs, bodyless DELETEs, and url-encoded form POSTs only; ${request.method.value} on $path is neither"
             )
         }
         val query = buildMap {

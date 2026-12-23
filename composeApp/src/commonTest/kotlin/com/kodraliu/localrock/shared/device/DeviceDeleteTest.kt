@@ -1,7 +1,9 @@
 package com.kodraliu.localrock.shared.device
 
 import com.kodraliu.localrock.shared.auth.AuthRepository
+import com.kodraliu.localrock.shared.auth.HawkCreds
 import com.kodraliu.localrock.shared.auth.LoginApi
+import com.kodraliu.localrock.shared.http.HawkAuth
 import com.kodraliu.localrock.shared.http.ProdJson
 import com.kodraliu.localrock.shared.settings.AppSettings
 import com.russhwolf.settings.MapSettings
@@ -168,5 +170,29 @@ class DeviceDeleteTest {
         assertEquals("9999", settings.cameraPin("d2"))
         assertEquals(180, settings.mapRotation("d2"))
         assertEquals(listOf(21, 22), settings.cleanOrder("d2", 0))
+    }
+
+    @Test
+    fun deleteDevice_works_with_HawkAuth_installed() = runTest {
+        var authHeader: String? = null
+        val client = HttpClient(MockEngine { req ->
+            authHeader = req.headers[HttpHeaders.Authorization]
+            respond(
+                """{"success":true,"code":200,"msg":"success","data":{"deleted":true,"duid":"6anJBEbb02A2xKm7QMIGSw"}}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }) {
+            install(ContentNegotiation) { json(ProdJson) }
+            install(HawkAuth) {
+                credsProvider = { HawkCreds(id = "rrid", session = "sess", key = "secret") }
+                nowSeconds = { 1_700_000_000L }
+                nonceProvider = { "nonce123" }
+            }
+        }
+
+        DeviceApi(client).deleteDevice("6anJBEbb02A2xKm7QMIGSw")
+
+        assertTrue(authHeader?.startsWith("Hawk ") == true)
     }
 }
