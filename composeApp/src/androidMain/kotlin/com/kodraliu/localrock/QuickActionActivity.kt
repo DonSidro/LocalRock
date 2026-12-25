@@ -1,29 +1,49 @@
 package com.kodraliu.localrock
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.MotionEvent
+import androidx.activity.ComponentActivity
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import com.kodraliu.localrock.shared.quick.QuickAction
 import com.kodraliu.localrock.shared.quick.QuickActionLink
 import com.kodraliu.localrock.shared.quick.QuickActionRequest
 import com.kodraliu.localrock.shared.quick.QuickRoutine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
- * The target of the launcher shortcuts. It shows nothing: it hands the request to the app, which
- * runs it and reports with a toast, and closes at once so the launcher stays in front. Not
- * exported, so only the app's own shortcuts can start it.
+ * The target of the launcher shortcuts. It hands the request to the app and stays, invisible, until
+ * the result is shown: Android 13 drops the toast of an app that is off screen and may not post
+ * notifications. A touch or Back closes it early; the command goes on. Not exported, so only the
+ * app's own shortcuts can start it.
  */
-class QuickActionActivity : Activity() {
+class QuickActionActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val app = application as LocalRockApp
         // A recreated activity (savedInstanceState != null) has already handed its request on.
-        if (savedInstanceState == null) quickActionRequestFrom(intent)?.let { (application as LocalRockApp).runQuickAction(it) }
+        if (savedInstanceState == null) {
+            quickActionRequestFrom(intent)?.let {
+                app.runQuickAction(it)
+                QuickActionService.start(this)
+            }
+        }
+        if (app.quickActionsRunning.value == 0) return finish()
+        lifecycleScope.launch {
+            app.quickActionsRunning.first { it == 0 }
+            finish()
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
         finish()
+        return true
     }
 }
 

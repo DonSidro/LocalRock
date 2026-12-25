@@ -7,6 +7,8 @@ import com.kodraliu.localrock.shared.protocol.initVacLocalAndroidContext
 import com.kodraliu.localrock.shared.quick.QuickActionRequest
 import com.russhwolf.settings.SharedPreferencesSettings
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -19,8 +21,11 @@ class LocalRockApp : Application() {
         AppContainer(SharedPreferencesSettings(getSharedPreferences("vaclocal", MODE_PRIVATE)))
     }
 
-    /** Outlives the activity that asked: a launcher shortcut closes its activity before the robot answers. */
+    /** Outlives the activity that asked, which closes when the user leaves it before the robot answers. */
     private val scope = MainScope()
+
+    /** Quick actions still running. [QuickActionActivity] and [QuickActionService] stay for as long as there are any. */
+    val quickActionsRunning = MutableStateFlow(0)
 
     override fun onCreate() {
         super.onCreate()
@@ -29,9 +34,14 @@ class LocalRockApp : Application() {
 
     fun runQuickAction(request: QuickActionRequest) {
         Toast.makeText(this, R.string.quick_action_sending, Toast.LENGTH_SHORT).show()
+        quickActionsRunning.update { it + 1 }
         scope.launch {
-            val result = container.quickActions.run(request)
-            Toast.makeText(this@LocalRockApp, result.message, Toast.LENGTH_LONG).show()
+            try {
+                val result = container.quickActions.run(request)
+                Toast.makeText(this@LocalRockApp, result.message, Toast.LENGTH_LONG).show()
+            } finally {
+                quickActionsRunning.update { it - 1 }
+            }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.kodraliu.localrock
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.view.MotionEvent
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.kodraliu.localrock.shared.quick.QuickAction
 import com.kodraliu.localrock.shared.quick.QuickActionLink
@@ -20,6 +21,7 @@ import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -63,7 +65,7 @@ class QuickActionShortcutsTest {
         val quick = (0 until activities.length).map { activities.item(it) as Element }
             .single { it.android("name") == ".QuickActionActivity" }
         assertEquals("false", quick.android("exported"))
-        assertEquals("@android:style/Theme.NoDisplay", quick.android("theme"))
+        assertEquals("@android:style/Theme.Translucent.NoTitleBar", quick.android("theme"))
     }
 
     @Test
@@ -120,7 +122,7 @@ class QuickActionShortcutsTest {
     }
 
     @Test
-    fun the_activity_closes_at_once_and_ignores_a_bad_link() {
+    fun a_bad_link_closes_the_activity_at_once() {
         val activity = Robolectric.buildActivity(
             QuickActionActivity::class.java,
             Intent(Intent.ACTION_VIEW, Uri.parse("localrock://quick?do=nuke")),
@@ -129,15 +131,54 @@ class QuickActionShortcutsTest {
         assertNull(ShadowToast.getLatestToast())
     }
 
+    private fun tapStart() = Robolectric.buildActivity(
+        QuickActionActivity::class.java,
+        quickActionIntent(context, QuickActionRequest(QuickAction.Start)),
+    ).create()
+
+    /** Android 13 drops a toast from an app that is not on screen and may not post notifications. */
     @Test
-    fun a_shortcut_tapped_while_signed_out_says_so() {
-        val activity = Robolectric.buildActivity(
-            QuickActionActivity::class.java,
-            quickActionIntent(context, QuickActionRequest(QuickAction.Start)),
-        ).create().get()
-        assertTrue(activity.isFinishing)
+    fun the_activity_stays_until_the_result_is_shown() {
+        val activity = tapStart().get()
+        assertFalse(activity.isFinishing)
+        assertEquals(1, ShadowToast.shownToastCount())
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("Open LocalRock and sign in first.", ShadowToast.getTextOfLatestToast())
         assertEquals(2, ShadowToast.shownToastCount())
+        assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun a_touch_closes_the_activity_and_the_command_goes_on() {
+        val activity = tapStart().get()
+        activity.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+        assertTrue(activity.isFinishing)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Open LocalRock and sign in first.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun a_recreated_activity_waits_too_but_does_not_send_again() {
+        val again = tapStart().recreate().get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(again.isFinishing)
+        assertEquals(2, ShadowToast.shownToastCount())
+    }
+
+    @Test
+    fun a_tap_starts_the_service_that_keeps_the_network_open() {
+        tapStart()
+        assertEquals(QuickActionService::class.java.name, shadowOf(context).nextStartedService?.component?.className)
+    }
+
+    @Test
+    fun the_service_is_in_the_foreground_until_the_command_is_done() {
+        context.quickActionsRunning.value = 1
+        val service = Robolectric.buildService(QuickActionService::class.java).create().startCommand(0, 1).get()
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        context.quickActionsRunning.value = 0
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(shadowOf(service).isStoppedBySelf)
     }
 }
