@@ -73,6 +73,7 @@ class VacuumViewModel(
         "Device $duid not found — navigate to DeviceList first to load devices"
     }
 
+    val duid: String = device.duid
     val deviceName: String = device.name
     val modelName: String? = container.deviceRepository.productsByDuid.value[duid]?.model
     val modelDisplayName: String? = productDisplayName(container.deviceRepository.productsByDuid.value[duid])
@@ -199,6 +200,7 @@ class VacuumViewModel(
         }
     }
 
+    val notifyEnabled: StateFlow<Boolean> = container.appSettings.notifyEnabled
     val videoEnabled = container.appSettings.videoEnabled
     fun setVideoEnabled(value: Boolean) = container.appSettings.setVideoEnabled(value)
 
