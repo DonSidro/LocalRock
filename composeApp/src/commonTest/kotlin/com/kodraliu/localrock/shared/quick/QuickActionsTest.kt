@@ -8,11 +8,14 @@ import com.kodraliu.localrock.shared.vacuum.RobotCommandException
 import com.kodraliu.localrock.shared.vacuum.RobotSilentException
 import com.kodraliu.localrock.shared.vacuum.VacuumStateCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumStatus
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -20,19 +23,28 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.TimeMark
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class QuickActionsTest {
 
     private class FakeLink(var status: VacuumStatus? = null) : RobotLink {
         val sent = mutableListOf<String>()
+        val asked = mutableListOf<String>()
         var mapping: Map<Int, Long>? = mapOf(1 to 101L, 2 to 102L, 3 to 103L)
         var sequence: List<Int> = emptyList()
         var fail: Map<String, Throwable> = emptyMap()
         var hang: Set<String> = emptySet()
+
+        /** A link that died while the app slept: it swallows what is sent, or throws [deadError]. */
+        var dead = false
+        var deadError: Throwable? = null
         var closed = 0
 
         private suspend fun record(name: String) {
-            if (name in hang) awaitCancellation()
+            asked += name
+            if (dead) deadError?.let { throw it }
+            if (dead || name in hang) withTimeout(10_000) { awaitCancellation() }
             fail[name]?.let { throw it }
             sent += name
         }
@@ -59,6 +71,8 @@ class QuickActionsTest {
         var onServer = loaded
         var refreshes = 0
         var connectError: Throwable? = null
+        var renewals = 0
+        var devicesError: Throwable? = null
         val connected = mutableListOf<String>()
         var saved: Map<Pair<String, Int>, List<Int>> = emptyMap()
         var scenes = listOf(Scene(id = 7, name = "Kitchen first"), Scene(id = 8, name = "Off", enabled = false))
@@ -70,8 +84,14 @@ class QuickActionsTest {
         var maxOpenLinks = 0
 
         override suspend fun devices(refresh: Boolean): List<Device> {
+            devicesError?.let { throw it }
             if (refresh) { refreshes++; loaded = onServer }
             return loaded
+        }
+
+        override suspend fun renewLink(since: TimeMark) {
+            renewals++
+            link.dead = false
         }
 
         override suspend fun connect(device: Device): RobotLink {
@@ -376,7 +396,6 @@ class QuickActionsTest {
         assertEquals(QuickActionResult.Reason.DEMO, (QuickActions(demo).run(QuickAction.RunRoutine(7)) as QuickActionResult.Failed).reason)
         assertEquals(emptyList(), signedOut.connected + demo.connected)
         assertEquals(emptyList(), demo.ran)
-        assertEquals(emptyList(), QuickActions(demo).robots())
         assertEquals(emptyList(), QuickActions(signedOut).routines(null))
     }
 
@@ -428,6 +447,100 @@ class QuickActionsTest {
         }
         val result = QuickActions(timingOut).run(QuickAction.Start)
         assertEquals(QuickActionResult.Reason.ROBOT_SILENT, (result as QuickActionResult.Failed).reason)
+    }
+
+    // ---- A link that died while the app was asleep ----
+
+    @Test
+    fun a_link_that_swallows_the_first_question_is_renewed_and_the_robot_asked_again() = runTest {
+        val host = FakeHost(FakeLink(docked()).apply { dead = true })
+        assertEquals(QuickActionResult.Done("Rocky started cleaning."), QuickActions(host).run(QuickAction.Start))
+        assertEquals(listOf("get_status", "app_start"), host.link.sent)
+        assertEquals(1, host.renewals)
+        assertEquals(1, host.link.closed)
+        assertTrue(currentTime < 5_000, "took $currentTime ms")
+    }
+
+    @Test
+    fun a_link_that_drops_on_the_first_question_is_renewed_too() = runTest {
+        val host = FakeHost(FakeLink(cleaning).apply { dead = true; deadError = MqttClientException("MQTT disconnected") })
+        assertEquals(QuickActionResult.Done("Rocky paused."), QuickActions(host).run(QuickAction.Pause))
+        assertEquals(1, host.renewals)
+    }
+
+    @Test
+    fun the_room_list_survives_a_dead_link() = runTest {
+        val host = FakeHost(FakeLink().apply { dead = true })
+        assertEquals(3, QuickActions(host).rooms("a").size)
+        assertEquals(1, host.renewals)
+    }
+
+    @Test
+    fun a_working_link_is_left_alone() = runTest {
+        val host = FakeHost(FakeLink(docked()))
+        QuickActions(host).run(QuickAction.Start)
+        QuickActions(host).rooms("a")
+        assertEquals(0, host.renewals)
+    }
+
+    @Test
+    fun a_robot_that_is_off_is_asked_twice_and_then_reported() = runTest {
+        val link = FakeLink(docked()).apply { hang = setOf("get_status") }
+        val result = QuickActions(FakeHost(link)).run(QuickAction.Start)
+        assertEquals(QuickActionResult.Reason.ROBOT_SILENT, (result as QuickActionResult.Failed).reason)
+        assertEquals(listOf("get_status", "get_status"), link.asked)
+    }
+
+    @Test
+    fun a_command_is_never_sent_twice() = runTest {
+        for (error in listOf(MqttClientException("MQTT disconnected"), RobotSilentException("app_start"))) {
+            val link = FakeLink(docked()).apply { fail = mapOf("app_start" to error) }
+            val host = FakeHost(link)
+            assertIs<QuickActionResult.Failed>(QuickActions(host).run(QuickAction.Start))
+            assertEquals(listOf("get_status", "app_start"), link.asked)
+            assertEquals(0, host.renewals)
+        }
+    }
+
+    // ---- A server that can't be reached ----
+
+    private val unreachable = "Can't reach your LocalRock server. Are you on your home network?"
+
+    @Test
+    fun a_network_error_is_worded_for_the_user() = runTest {
+        val error = IOException("Exception in http request: Error Domain=NSURLErrorDomain Code=-1004 UserInfo={...}")
+        val list = FakeHost().apply { devicesError = error }
+        assertEquals(
+            QuickActionResult.Failed(QuickActionResult.Reason.UNREACHABLE, unreachable),
+            QuickActions(list).run(QuickAction.Start),
+        )
+        val routines = FakeHost().apply { scenesError = error }
+        assertEquals(
+            QuickActionResult.Failed(QuickActionResult.Reason.UNREACHABLE, unreachable),
+            QuickActions(routines).run(QuickAction.RunRoutine(7)),
+        )
+        assertEquals(emptyList(), routines.ran)
+    }
+
+    @Test
+    fun a_server_that_never_answers_is_given_up_on_well_before_the_limit() = runTest {
+        val host = FakeHost()
+        val hanging = object : QuickActionHost by host {
+            override suspend fun devices(refresh: Boolean): List<Device> = awaitCancellation()
+        }
+        assertEquals(
+            QuickActionResult.Failed(QuickActionResult.Reason.UNREACHABLE, unreachable),
+            QuickActions(hanging).run(QuickAction.Start),
+        )
+        assertTrue(currentTime <= 10_000, "took $currentTime ms")
+    }
+
+    @Test
+    fun the_picker_lists_word_their_failures_for_the_user() = runTest {
+        val noServer = QuickActions(FakeHost().apply { devicesError = IOException("Code=-1004"); scenesError = devicesError })
+        assertEquals(unreachable, assertFailsWith<QuickActionException> { noServer.robots() }.message)
+        assertEquals(unreachable, assertFailsWith<QuickActionException> { noServer.rooms("a") }.message)
+        assertEquals(unreachable, assertFailsWith<QuickActionException> { noServer.routines("a") }.message)
     }
 
     @Test
@@ -490,15 +603,34 @@ class QuickActionsTest {
     }
 
     @Test
-    fun rooms_are_empty_for_an_unknown_robot_or_an_unreadable_map() = runTest {
-        assertEquals(emptyList(), QuickActions(FakeHost()).rooms("gone"))
+    fun rooms_are_empty_for_an_unreadable_map() = runTest {
         assertEquals(emptyList(), QuickActions(FakeHost(FakeLink().apply { mapping = null })).rooms("a"))
+    }
+
+    @Test
+    fun a_picker_without_a_robot_to_ask_says_why() = runTest {
+        suspend fun reason(host: FakeHost, duid: String? = null) =
+            assertFailsWith<QuickActionException> { QuickActions(host).rooms(duid) }.message
+
+        val two = listOf(Device("a", "Rocky", localKey = "k"), Device("b", "Upstairs", localKey = "k"))
+        assertEquals(
+            "Which robot? Choose one of Rocky, Upstairs, or open it once in LocalRock.",
+            reason(FakeHost().apply { loaded = two; onServer = two }),
+        )
+        assertEquals("That robot is no longer in LocalRock.", reason(FakeHost(), duid = "gone"))
+
+        val signedOut = FakeHost().apply { isSignedIn = false }
+        assertEquals("Open LocalRock and sign in first.", reason(signedOut))
+        assertEquals("Open LocalRock and sign in first.", assertFailsWith<QuickActionException> { QuickActions(signedOut).robots() }.message)
+        val demo = FakeHost().apply { isDemo = true }
+        assertTrue("demo mode" in assertFailsWith<QuickActionException> { QuickActions(demo).robots() }.message!!)
     }
 
     @Test
     fun rooms_report_an_unreachable_robot_to_the_caller() = runTest {
         val link = FakeLink().apply { fail = mapOf("get_room_mapping" to RobotSilentException("get_room_mapping")) }
-        assertFailsWith<RobotSilentException> { QuickActions(FakeHost(link)).rooms("a") }
+        val error = assertFailsWith<QuickActionException> { QuickActions(FakeHost(link)).rooms("a") }
+        assertEquals("The robot didn't answer. Is it switched on and on Wi-Fi?", error.message)
         assertEquals(1, link.closed)
     }
 

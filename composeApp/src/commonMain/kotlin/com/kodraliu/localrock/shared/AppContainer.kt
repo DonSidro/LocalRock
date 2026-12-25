@@ -519,8 +519,7 @@ class AppContainer(
         }
 
         override suspend fun connect(device: Device): RobotLink {
-            ensureMqttConnected()
-            if (!mqttClient.connected.value) throw MqttClientException("MQTT link is down")
+            waitForLink()
             val session = sessionFor(device, VacuumSession.QUICK_ACTION_REQUEST_IDS)
             try {
                 session.start()
@@ -529,6 +528,18 @@ class AppContainer(
                 throw e
             }
             return SessionRobotLink(session)
+        }
+
+        override suspend fun renewLink(since: TimeMark) {
+            renewLinkForProbe(since)
+            waitForLink()
+        }
+
+        private suspend fun waitForLink() {
+            // The app can have fallen asleep in the middle of a long wait between two attempts.
+            mqttClient.retryNow()
+            ensureMqttConnected()
+            if (!mqttClient.connected.value) throw MqttClientException("MQTT link is down")
         }
 
         override suspend fun roomNames(): Map<Long, String> {

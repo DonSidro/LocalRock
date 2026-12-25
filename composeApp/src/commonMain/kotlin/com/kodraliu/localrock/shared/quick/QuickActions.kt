@@ -17,7 +17,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.IOException
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /** What the app offers a quick action. [com.kodraliu.localrock.shared.AppContainer] is the real one. */
 internal interface QuickActionHost {
@@ -30,6 +34,12 @@ internal interface QuickActionHost {
 
     /** Connects to the server if needed and opens a session on [device]; throws when the server can't be reached. */
     suspend fun connect(device: Device): RobotLink
+
+    /**
+     * Replaces the link to the server, unless something came in on it after [since]. An open
+     * session carries on over the new one. Throws when the server can't be reached.
+     */
+    suspend fun renewLink(since: TimeMark)
 
     /** Room id -> name for the home, as the server names them. */
     suspend fun roomNames(): Map<Long, String>
@@ -59,6 +69,9 @@ sealed interface QuickActionResult {
     }
 }
 
+/** Why there is nothing to pick from, worded for the user. */
+class QuickActionException(val failure: QuickActionResult.Failed) : Exception(failure.message)
+
 data class QuickRobot(val duid: String, val name: String)
 data class QuickRoom(val duid: String, val segmentId: Int, val name: String)
 data class QuickRoutine(val duid: String, val sceneId: Long, val name: String)
@@ -85,69 +98,87 @@ class QuickActions internal constructor(
             ?: QuickActionResult.Failed(QuickActionResult.Reason.TIMED_OUT, "The robot took too long to answer.")
 
     @Throws(Exception::class)
-    suspend fun robots(): List<QuickRobot> {
-        if (!host.isSignedIn || host.isDemo) return emptyList()
-        val robots = paired(host.devices(refresh = false)).ifEmpty { paired(host.devices(refresh = true)) }
-        return robots.map { QuickRobot(it.duid, it.name) }
+    suspend fun robots(): List<QuickRobot> = listing {
+        requireServer()
+        val robots = paired(devices(refresh = false)).ifEmpty { paired(devices(refresh = true)) }
+        robots.map { QuickRobot(it.duid, it.name) }
     }
 
-    /** The rooms on [duid]'s current map, named as in the app; throws when the robot can't be asked. */
+    /** The rooms on [duid]'s current map, named as in the app. */
     @Throws(Exception::class)
-    suspend fun rooms(duid: String?): List<QuickRoom> {
-        val device = (resolve(duid) as? RobotPick.Found)?.device ?: return emptyList()
-        val segments = withLink(device) { it.roomMapping() } ?: return emptyList()
+    suspend fun rooms(duid: String?): List<QuickRoom> = listing {
+        val device = robotFor(duid)
+        val segments = withLink(device, { it.roomMapping() }) { _, mapping -> mapping } ?: return@listing emptyList()
         val names = runCatching { host.roomNames() }.getOrDefault(emptyMap())
-        return segments.entries
+        segments.entries
             .sortedBy { it.key }
             .map { (segment, roomId) -> QuickRoom(device.duid, segment, names[roomId] ?: "Room $segment") }
     }
 
+    /** Empty, not an error, while there is no robot to list them for: the launcher then drops its routine shortcuts. */
     @Throws(Exception::class)
-    suspend fun routines(duid: String?): List<QuickRoutine> {
-        val device = (resolve(duid) as? RobotPick.Found)?.device ?: return emptyList()
-        return host.routines(device.duid)
+    suspend fun routines(duid: String?): List<QuickRoutine> = listing {
+        val device = (resolve(duid) as? RobotPick.Found)?.device ?: return@listing emptyList()
+        askServer { host.routines(device.duid) }
             .filter { it.enabled }
             .map { QuickRoutine(device.duid, it.id, it.name) }
     }
 
     private suspend fun runChecked(request: QuickActionRequest): QuickActionResult {
-        if (!host.isSignedIn) return failed(QuickActionResult.Reason.NOT_SIGNED_IN, "Open LocalRock and sign in first.")
-        if (host.isDemo) return failed(QuickActionResult.Reason.DEMO, "LocalRock is in demo mode. Sign in to your server to control a robot.")
         var name = "The robot"
         return try {
-            val device = when (val pick = resolve(request.duid)) {
-                is RobotPick.Found -> pick.device
-                RobotPick.NoRobots -> return failed(QuickActionResult.Reason.NO_ROBOTS, "There is no robot in LocalRock yet.")
-                RobotPick.NotFound -> return failed(QuickActionResult.Reason.ROBOT_NOT_FOUND, "That robot is no longer in LocalRock.")
-                is RobotPick.Ambiguous -> return failed(
-                    QuickActionResult.Reason.CHOOSE_ROBOT,
-                    "Which robot? Choose one of ${pick.names.joinToString(", ")}, or open it once in LocalRock.",
-                )
-            }
+            val device = robotFor(request.duid)
             name = device.name
             when (val action = request.action) {
                 is QuickAction.RunRoutine -> runRoutine(device, action.sceneId)
-                else -> withLink(device) { command(device, it, action) }
+                else -> withLink(device, { it.status() }) { link, status -> command(device, link, status, action) }
             }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            failed(QuickActionResult.Reason.ROBOT_SILENT, "$name didn't answer. Is it switched on and on Wi-Fi?")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RobotSilentException) {
-            failed(QuickActionResult.Reason.ROBOT_SILENT, "$name didn't answer. Is it switched on and on Wi-Fi?")
-        } catch (e: MqttClientException) {
-            failed(QuickActionResult.Reason.UNREACHABLE, "Can't reach your LocalRock server. Are you on your home network?")
-        } catch (e: RobotCommandException) {
-            failed(QuickActionResult.Reason.ROBOT_REFUSED, e.message ?: "$name refused the command.")
         } catch (e: Throwable) {
-            failed(QuickActionResult.Reason.FAILED, e.message ?: "Something went wrong.")
+            failure(e, name)
         }
     }
 
-    private suspend fun command(device: Device, link: RobotLink, action: QuickAction): QuickActionResult {
+    private fun requireServer() {
+        if (!host.isSignedIn) refuse(QuickActionResult.Reason.NOT_SIGNED_IN, "Open LocalRock and sign in first.")
+        if (host.isDemo) refuse(QuickActionResult.Reason.DEMO, "LocalRock is in demo mode. Sign in to your server to control a robot.")
+    }
+
+    private suspend fun robotFor(duid: String?): Device {
+        requireServer()
+        return when (val pick = resolve(duid)) {
+            is RobotPick.Found -> pick.device
+            RobotPick.NoRobots -> refuse(QuickActionResult.Reason.NO_ROBOTS, "There is no robot in LocalRock yet.")
+            RobotPick.NotFound -> refuse(QuickActionResult.Reason.ROBOT_NOT_FOUND, "That robot is no longer in LocalRock.")
+            is RobotPick.Ambiguous -> refuse(
+                QuickActionResult.Reason.CHOOSE_ROBOT,
+                "Which robot? Choose one of ${pick.names.joinToString(", ")}, or open it once in LocalRock.",
+            )
+        }
+    }
+
+    /** Words [e] for the user, or throws when it is the action itself that was cancelled. */
+    private suspend fun failure(e: Throwable, name: String): QuickActionResult.Failed {
+        currentCoroutineContext().ensureActive()
+        return when (e) {
+            is QuickActionException -> e.failure
+            is TimeoutCancellationException, is RobotSilentException ->
+                failed(QuickActionResult.Reason.ROBOT_SILENT, "$name didn't answer. Is it switched on and on Wi-Fi?")
+            is CancellationException -> throw e
+            is MqttClientException, is IOException ->
+                failed(QuickActionResult.Reason.UNREACHABLE, "Can't reach your LocalRock server. Are you on your home network?")
+            is RobotCommandException -> failed(QuickActionResult.Reason.ROBOT_REFUSED, e.message ?: "$name refused the command.")
+            else -> failed(QuickActionResult.Reason.FAILED, e.message ?: "Something went wrong.")
+        }
+    }
+
+    private suspend fun <T> listing(load: suspend () -> List<T>): List<T> = try {
+        withTimeout(timeoutMs) { load() }
+    } catch (e: Throwable) {
+        throw QuickActionException(failure(e, "The robot"))
+    }
+
+    private suspend fun command(device: Device, link: RobotLink, status: VacuumStatus?, action: QuickAction): QuickActionResult {
         val name = device.name
-        val status = link.status()
         return when (action) {
             QuickAction.Start -> when (val plan = startPlan(status)) {
                 StartPlan.AlreadyCleaning -> QuickActionResult.AlreadyDone("$name is already cleaning.")
@@ -217,7 +248,10 @@ class QuickActions internal constructor(
     }
 
     private suspend fun runRoutine(device: Device, sceneId: Long): QuickActionResult {
-        val known = runCatching { host.routines(device.duid) }.getOrNull()
+        // A server that can't list its routines may still run one; a server out of reach can't.
+        val known = runCatching { askServer { host.routines(device.duid) } }
+            .onFailure { if (it is IOException || it is CancellationException) throw it }
+            .getOrNull()
         val scene = known?.find { it.id == sceneId }
         if (known != null && scene == null) {
             return failed(QuickActionResult.Reason.UNKNOWN_ROUTINE, "That routine no longer exists on your server.")
@@ -228,16 +262,42 @@ class QuickActions internal constructor(
 
     private suspend fun resolve(duid: String?): RobotPick {
         if (!host.isSignedIn || host.isDemo) return RobotPick.NoRobots
-        val first = pickRobot(host.devices(refresh = false), duid, host.lastOpenedDuid)
+        val first = pickRobot(devices(refresh = false), duid, host.lastOpenedDuid)
         if (first is RobotPick.Found || first is RobotPick.Ambiguous) return first
         // A robot added since the list was loaded, or a cold start with nothing loaded yet.
-        return pickRobot(host.devices(refresh = true), duid, host.lastOpenedDuid)
+        return pickRobot(devices(refresh = true), duid, host.lastOpenedDuid)
     }
 
-    private suspend fun <T> withLink(device: Device, block: suspend (RobotLink) -> T): T = sessionLock.withLock {
+    private suspend fun devices(refresh: Boolean): List<Device> = askServer { host.devices(refresh) }
+
+    /** The phone itself waits a minute for a server it can't reach, longer than Siri does. */
+    private suspend fun <T : Any> askServer(question: suspend () -> T): T =
+        withTimeoutOrNull(SERVER_TIMEOUT_MS) { question() } ?: throw IOException("The server didn't answer")
+
+    /**
+     * Opens a session on [device], asks it [question] and passes the answer to [then].
+     *
+     * The app was probably asleep until now, and its link to the server can have died meanwhile
+     * while it still looks open. So when the question gets no answer, the link is renewed and the
+     * question asked once more. Commands are never sent twice.
+     */
+    private suspend fun <A, T> withLink(
+        device: Device,
+        question: suspend (RobotLink) -> A,
+        then: suspend (RobotLink, A) -> T,
+    ): T = sessionLock.withLock {
+        val started = TimeSource.Monotonic.markNow()
         val link = host.connect(device)
         try {
-            block(link)
+            val answer = try {
+                withTimeout(FIRST_ANSWER_MS) { question(link) }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (e !is TimeoutCancellationException && e !is MqttClientException) throw e
+                host.renewLink(started)
+                question(link)
+            }
+            then(link, answer)
         } finally {
             withContext(NonCancellable) { runCatching { link.close() } }
         }
@@ -246,6 +306,13 @@ class QuickActions internal constructor(
     private fun paired(devices: List<Device>) = devices.filter { it.localKey != null }
 
     private fun failed(reason: QuickActionResult.Reason, message: String) = QuickActionResult.Failed(reason, message)
+
+    private fun refuse(reason: QuickActionResult.Reason, message: String): Nothing = throw QuickActionException(failed(reason, message))
+
+    private companion object {
+        const val FIRST_ANSWER_MS = 4_000L
+        const val SERVER_TIMEOUT_MS = 10_000L
+    }
 }
 
 /** Best effort, as VacuumRepository.writeCleanSequence: a robot that refuses still cleans, in its own order. */
