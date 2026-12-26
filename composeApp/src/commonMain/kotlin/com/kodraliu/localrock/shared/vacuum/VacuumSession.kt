@@ -544,7 +544,9 @@ class VacuumSession(
         /** The always-on session that watches a robot for alerts. */
         val MONITOR_REQUEST_IDS = 26000..29999
         /** Short-lived reachability checks from the device list. */
-        val PROBE_REQUEST_IDS = 30000..32767
+        val PROBE_REQUEST_IDS = 30000..31999
+        /** One-off commands from outside the app: Siri, Shortcuts and launcher shortcuts. */
+        val QUICK_ACTION_REQUEST_IDS = 32000..32767
 
         private const val PLAIN_TRY_MS = 10_000L
         private const val SEQ_MIN = 100000
