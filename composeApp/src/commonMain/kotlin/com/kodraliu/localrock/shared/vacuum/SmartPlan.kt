@@ -66,6 +66,16 @@ private val NO_DEEP_ROUTE_MODELS = setOf("a245", "a298")
 fun isDeepRouteSupported(model: String?): Boolean =
     model?.substringAfterLast('.')?.lowercase() !in NO_DEEP_ROUTE_MODELS
 
+/**
+ * Models whose firmware answers Deep/Deep+ with -10005 in a room that vacuums or vacuums first:
+ * Qrevo EdgeT (a197, firmware 02.33.88) (#174). Other models may accept Deep while vacuuming,
+ * so the per-room Deep restriction is only applied for these.
+ */
+private val DEEP_ROUTE_VACUUMING_REFUSAL_MODELS = setOf("a197")
+
+fun isDeepRouteRefusedWhileVacuuming(model: String?): Boolean =
+    model?.substringAfterLast('.')?.lowercase() in DEEP_ROUTE_VACUUMING_REFUSAL_MODELS
+
 /** SmartPlan is on if any of the three values is its smart code (python-roborock is_smart_mode_set). */
 fun isSmartModeSet(fanPower: Int?, waterBoxMode: Int?, mopMode: Int?): Boolean =
     fanPower == VacuumFanPower.SMART || waterBoxMode == WaterBoxMode.SMART || mopMode == MopRoute.SMART

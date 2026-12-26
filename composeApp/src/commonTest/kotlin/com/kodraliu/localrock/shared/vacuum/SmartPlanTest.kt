@@ -85,4 +85,12 @@ class SmartPlanTest {
         assertTrue(isDeepRouteSupported("roborock.vacuum.a101"))
         assertTrue(isDeepRouteSupported(null))
     }
+
+    @Test
+    fun deep_route_is_refused_while_vacuuming_only_on_the_a197() {
+        assertTrue(isDeepRouteRefusedWhileVacuuming("roborock.vacuum.a197"))
+        assertTrue(isDeepRouteRefusedWhileVacuuming("a197"))
+        assertFalse(isDeepRouteRefusedWhileVacuuming("roborock.vacuum.a101"))
+        assertFalse(isDeepRouteRefusedWhileVacuuming(null))
+    }
 }
