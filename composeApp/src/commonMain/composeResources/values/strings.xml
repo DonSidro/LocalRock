@@ -1,7 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Shared -->
+    <string name="common_back">Back</string>
     <string name="common_change">Change</string>
+    <string name="common_continue">Continue</string>
+    <string name="common_server_guide">Server setup guide</string>
+
+    <!-- Splash -->
+    <string name="splash_tagline">Local control for your robot vacuum</string>
+
+    <!-- Welcome -->
+    <string name="welcome_title">Control your vacuum\nwithout the cloud</string>
+    <string name="welcome_intro">LocalRock runs entirely on your own network. Three things to know before you start.</string>
+    <string name="welcome_server_title">You need the server first</string>
+    <string name="welcome_server_body">LocalRock talks to a self-hosted LocalRock server. Until that is running on your network, the app has nothing to control.</string>
+    <string name="welcome_credentials_title">Sign in with server credentials</string>
+    <string name="welcome_credentials_body">The email and login code come from your own server setup — not a new cloud account.</string>
+    <string name="welcome_network_title">Stay on the same network</string>
+    <string name="welcome_network_body">Your phone and the server have to be able to reach each other locally.</string>
+    <string name="welcome_disclaimer">LocalRock is an independent community project, not affiliated with or endorsed by Roborock.</string>
+    <string name="welcome_get_started">Get started</string>
+
+    <!-- Server setup -->
+    <string name="server_setup_title_connect">Connect</string>
+    <string name="server_setup_title_server">Server</string>
+    <string name="server_setup_heading">Where is your server?</string>
+    <string name="server_setup_intro">LocalRock talks only to the LocalRock server running on your own network. Enter its address to continue.</string>
+    <string name="server_setup_address">Server address</string>
+    <string name="server_setup_address_invalid">Start with http:// or https://</string>
+    <string name="server_setup_address_hint">Use the server root, including the port. Don't add /admin.</string>
+    <string name="server_setup_no_server">No server yet?</string>
+    <string name="server_setup_demo">Explore the demo instead</string>
 
     <!-- Login -->
     <string name="login_sign_in">Sign in</string>

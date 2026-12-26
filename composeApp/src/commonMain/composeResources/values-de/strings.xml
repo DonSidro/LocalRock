@@ -1,7 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Shared -->
+    <string name="common_back">Zurück</string>
     <string name="common_change">Ändern</string>
+    <string name="common_continue">Weiter</string>
+    <string name="common_server_guide">Anleitung zum Server</string>
+
+    <!-- Splash -->
+    <string name="splash_tagline">Lokale Steuerung für deinen Saugroboter</string>
+
+    <!-- Welcome -->
+    <string name="welcome_title">Steuere deinen\nSaugroboter ohne Cloud</string>
+    <string name="welcome_intro">LocalRock läuft komplett in deinem eigenen Netzwerk. Drei Dinge solltest du vorab wissen.</string>
+    <string name="welcome_server_title">Zuerst brauchst du den Server</string>
+    <string name="welcome_server_body">LocalRock kommuniziert mit einem selbst gehosteten LocalRock-Server. Solange er nicht in deinem Netzwerk läuft, kann die App nichts steuern.</string>
+    <string name="welcome_credentials_title">Mit den Zugangsdaten deines Servers anmelden</string>
+    <string name="welcome_credentials_body">E-Mail-Adresse und Anmeldecode stammen aus der Einrichtung deines eigenen Servers – nicht aus einem neuen Cloud-Konto.</string>
+    <string name="welcome_network_title">Im selben Netzwerk bleiben</string>
+    <string name="welcome_network_body">Dein Smartphone und der Server müssen sich lokal erreichen können.</string>
+    <string name="welcome_disclaimer">LocalRock ist ein unabhängiges Community-Projekt und wird von Roborock weder betrieben noch unterstützt.</string>
+    <string name="welcome_get_started">Los geht’s</string>
+
+    <!-- Server setup -->
+    <string name="server_setup_title_connect">Verbinden</string>
+    <string name="server_setup_title_server">Server</string>
+    <string name="server_setup_heading">Wo läuft dein Server?</string>
+    <string name="server_setup_intro">LocalRock kommuniziert nur mit dem LocalRock-Server in deinem eigenen Netzwerk. Gib seine Adresse ein, um fortzufahren.</string>
+    <string name="server_setup_address">Serveradresse</string>
+    <string name="server_setup_address_invalid">Beginne mit http:// oder https://</string>
+    <string name="server_setup_address_hint">Verwende die Basisadresse des Servers mit Port, ohne /admin.</string>
+    <string name="server_setup_no_server">Noch kein Server?</string>
+    <string name="server_setup_demo">Stattdessen die Demo ausprobieren</string>
 
     <!-- Login -->
     <string name="login_sign_in">Anmelden</string>
