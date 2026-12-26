@@ -68,6 +68,7 @@ class ServerScheduleTest {
     @Test fun native_timer_states_are_not_inferred_from_job_enabled() {
         assertEquals("On", nativeTimerState(Json.parseToJsonElement("""[["x","on",{}]]"""), "x"))
         assertEquals("Off", nativeTimerState(Json.parseToJsonElement("""[["x","off",{}]]"""), "x"))
+        assertEquals("Off", nativeTimerState(Json.parseToJsonElement("""[["x","disable",{}]]"""), "x"))
         assertEquals("Missing", nativeTimerState(JsonArray(emptyList()), "x"))
         assertEquals("Unknown", nativeTimerState(null, "x"))
         assertEquals("Ambiguous", nativeTimerState(Json.parseToJsonElement("""[["x","on"],["x","off"]]"""), "x"))

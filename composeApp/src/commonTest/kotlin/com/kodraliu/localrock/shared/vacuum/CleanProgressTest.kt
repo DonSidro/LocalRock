@@ -97,12 +97,20 @@ class CleanProgressTest {
     }
 
     @Test
-    fun mop_teardown_is_a_mid_job_break() {
+    fun mop_teardown_washing_alt_and_docking_are_mid_job_breaks() {
         // Real device data: the mop is detached at the start of the job, charging -> 34 -> cleaning.
         val progress = cleaning.copy(state = VacuumStateCodes.TEARDOWN_MOP, cleanPercent = 0).toCleanProgress()
         assertTrue(progress.jobActive)
         assertEquals(CleanProgress.Phase.Break, progress.phase)
         assertEquals(0, progress.percent)
+
+        val washingAlt = cleaning.copy(state = VacuumStateCodes.WASHING_MOP_ALT, cleanPercent = 50).toCleanProgress()
+        assertTrue(washingAlt.jobActive)
+        assertEquals(CleanProgress.Phase.Break, washingAlt.phase)
+
+        val docking = cleaning.copy(state = VacuumStateCodes.DOCKING, cleanPercent = 80).toCleanProgress()
+        assertTrue(docking.jobActive)
+        assertEquals(CleanProgress.Phase.Break, docking.phase)
     }
 
     @Test
