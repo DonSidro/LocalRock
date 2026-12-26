@@ -18,9 +18,11 @@ internal fun restrictionsMatch(
     noGoZones: List<MapZone>,
     noMopZones: List<MapZone>,
     walls: List<VirtualWall>,
+    mopOnlyZones: List<MapZone> = map.mopOnlyZones,
 ): Boolean =
     sameZones(noGoZones, map.noGoZones) &&
         sameZones(noMopZones, map.noMopZones) &&
+        sameZones(mopOnlyZones, map.mopOnlyZones) &&
         sameWalls(walls, map.virtualWalls)
 
 private fun zoneCorners(z: MapZone): List<Pair<Int, Int>> =
@@ -29,7 +31,7 @@ private fun zoneCorners(z: MapZone): List<Pair<Int, Int>> =
 private fun near(a: Pair<Int, Int>, b: Pair<Int, Int>): Boolean =
     abs(a.first - b.first) <= READBACK_TOLERANCE_MM && abs(a.second - b.second) <= READBACK_TOLERANCE_MM
 
-private fun zoneMatches(a: MapZone, b: MapZone): Boolean =
+internal fun zoneMatches(a: MapZone, b: MapZone): Boolean =
     zoneCorners(a).zip(zoneCorners(b)).all { (p, q) -> near(p, q) }
 
 private fun wallMatches(a: VirtualWall, b: VirtualWall): Boolean {

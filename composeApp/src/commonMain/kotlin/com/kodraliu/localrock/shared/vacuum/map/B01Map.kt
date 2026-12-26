@@ -94,6 +94,8 @@ data class ParsedMap(
     val pathMm: List<ParsedMapPoint> = emptyList(),
     val noGoZones: List<MapZone> = emptyList(),
     val noMopZones: List<MapZone> = emptyList(),
+    val mopOnlyZones: List<MapZone> = emptyList(),
+    val cliffZones: List<MapZone> = emptyList(),
     val virtualWalls: List<VirtualWall> = emptyList(),
     /** Segment id -> raw Roborock floor material id (see [FloorMaterial]). Legacy block 24. */
     val segmentMaterials: Map<Int, Int> = emptyMap(),
@@ -108,6 +110,8 @@ data class ParsedMap(
     val format: MapFormat = MapFormat.B01,
     /** Carpet areas (legacy block 22, or block 39 with each carpet's flags when the map has it). */
     val carpetAreas: List<MapZone> = emptyList(),
+    /** Ignore-carpet zones (legacy block 19, `set_ignore_carpet_zone`). */
+    val ignoreCarpetZones: List<MapZone> = emptyList(),
     /** The map stores carpet flags (block 39), so set_carpet_area must send them back. */
     val carpetFlagsPresent: Boolean = false,
     /** Thresholds / door sills drawn in the Roborock app (legacy block 28). Shown, not edited. */
@@ -160,12 +164,14 @@ data class ParsedMap(
             other.chargerMm == chargerMm && other.robotMm == robotMm &&
             other.pathMm == pathMm &&
             other.noGoZones == noGoZones && other.noMopZones == noMopZones &&
+            other.mopOnlyZones == mopOnlyZones && other.cliffZones == cliffZones &&
             other.virtualWalls == virtualWalls &&
             other.segmentMaterials == segmentMaterials &&
             other.segmentMaterialDirections == segmentMaterialDirections &&
             other.unmodeledRestrictionBlocks == unmodeledRestrictionBlocks &&
             other.format == format &&
             other.carpetAreas == carpetAreas &&
+            other.ignoreCarpetZones == ignoreCarpetZones &&
             other.thresholds == thresholds &&
             other.pathFlags == pathFlags &&
             other.obstacles == obstacles &&
@@ -184,12 +190,15 @@ data class ParsedMap(
         r = 31 * r + pathMm.hashCode()
         r = 31 * r + noGoZones.hashCode()
         r = 31 * r + noMopZones.hashCode()
+        r = 31 * r + mopOnlyZones.hashCode()
+        r = 31 * r + cliffZones.hashCode()
         r = 31 * r + virtualWalls.hashCode()
         r = 31 * r + segmentMaterials.hashCode()
         r = 31 * r + segmentMaterialDirections.hashCode()
         r = 31 * r + unmodeledRestrictionBlocks.hashCode()
         r = 31 * r + format.hashCode()
         r = 31 * r + carpetAreas.hashCode()
+        r = 31 * r + ignoreCarpetZones.hashCode()
         r = 31 * r + thresholds.hashCode()
         r = 31 * r + pathFlags.hashCode()
         r = 31 * r + obstacles.hashCode()
@@ -228,15 +237,39 @@ data class VirtualWall(
     val x1: Int, val y1: Int,
 )
 
-enum class ZoneKind { NO_GO, NO_MOP, CARPET, THRESHOLD, ERASER }
+enum class ZoneKind { NO_GO, NO_MOP, MOP_ONLY, CLIFF, CARPET, IGNORE_CARPET, THRESHOLD, ERASER }
+
+const val DOOR_SILL_TYPE_SMART = 1
+const val DOOR_SILL_TYPE_REAL = 2
+const val DOOR_SILL_TYPE_DELETED_HIGH = 3
+
+/** Door-sill / ramp passability and height metadata parsed from legacy blocks 28, 31, 49, and 99. */
+data class DoorSillMeta(
+    val sillType: Int = DOOR_SILL_TYPE_REAL,
+    val sides: List<Int>? = null,
+    val attrs: Int? = null,
+    val sideHeights: List<Int>? = null,
+    val dataType: Int? = null,
+    val heightMm: Int? = null,
+    val fromRobot: Boolean = false,
+    val originIndex: Int? = null,
+) {
+    val isHighSill: Boolean
+        get() = sillType == DOOR_SILL_TYPE_REAL && sides?.any { it == 1 } == true
+}
 
 /*
  * Carpet flags, captured 2026-09-29 on an S8 Pro Ultra: the official app sent 0x06338000 for a new
- * round carpet and 0x02338000 for a new rectangular one. Only the round bit is interpreted.
+ * round carpet and 0x02338000 for a new rectangular one. Bits 26..28 encode the 3-bit carpet shape
+ * (0 = rectangle, 1 = round); Custom Carpet Clean models without CarpetShapeType default new carpets to 0.
  */
 const val CARPET_FLAG_ROUND = 0x04000000L
+private const val CARPET_SHAPE_SHIFT = 26
+private const val CARPET_SHAPE_MASK = 7L
+private const val CARPET_SHAPE_ROUND = 1L
 const val NEW_ROUND_CARPET_FLAGS = 0x06338000L
 const val NEW_RECT_CARPET_FLAGS = 0x02338000L
+const val INHERIT_GLOBAL_CARPET_FLAGS = 0L
 
 /**
  * A persistent map restriction: a quadrilateral (four corners) stored in robot **millimetre**
@@ -259,10 +292,14 @@ data class MapZone(
      * low bits itself (0x06338000 sent was stored as 0x0633E700), so they must not be rebuilt.
      */
     val flags: Long? = null,
+    /** Lossless door-sill / ramp metadata from blocks 28, 31, 49, and 99. */
+    val sillMeta: DoorSillMeta? = null,
+    /** Block 47 leading u32 removal-zone type (0 for user-added areas, non-zero for AI areas). */
+    val eraserType: Int = 0,
 ) {
-    /** A round carpet: stored as its bounding square with [CARPET_FLAG_ROUND] set. */
+    /** A round carpet: stored as its bounding square with shape code 1 in bits 26..28. */
     val isRoundCarpet: Boolean
-        get() = kind == ZoneKind.CARPET && flags != null && (flags and CARPET_FLAG_ROUND) != 0L
+        get() = kind == ZoneKind.CARPET && flags != null && ((flags ushr CARPET_SHAPE_SHIFT) and CARPET_SHAPE_MASK) == CARPET_SHAPE_ROUND
 
     /** Axis-aligned bounds in mm, tolerant of arbitrary corner ordering. */
     val minXmm: Int get() = minOf(x0, x1, x2, x3)

@@ -1,7 +1,12 @@
 package com.kodraliu.localrock.shared.vacuum
 
 import com.kodraliu.localrock.shared.protocol.V1Response
+import com.kodraliu.localrock.shared.vacuum.map.DOOR_SILL_TYPE_REAL
+import com.kodraliu.localrock.shared.vacuum.map.DOOR_SILL_TYPE_SMART
+import com.kodraliu.localrock.shared.vacuum.map.DoorSillMeta
+import com.kodraliu.localrock.shared.vacuum.map.INHERIT_GLOBAL_CARPET_FLAGS
 import com.kodraliu.localrock.shared.vacuum.map.MapFormat
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
@@ -59,12 +64,32 @@ class MapEditCommandsTest {
     }
 
     @Test
-    fun save_map_enforces_the_68_vertex_limit_and_map_bounds() {
-        val zones = List(17) { noGo }
-        encodeSaveMapParams(zones, emptyList(), 0)
-        assertFailsWith<MapEditException> { encodeSaveMapParams(zones, listOf(wallA), 0) }
+    fun save_map_enforces_per_type_10_total_30_and_map_bounds() {
+        val tenNoGo = List(10) { noGo }
+        val tenNoMop = List(10) { noGo.copy(kind = ZoneKind.NO_MOP) }
+        val tenWalls = List(10) { wallA }
+        val mopOnly = noGo.copy(kind = ZoneKind.MOP_ONLY)
+        encodeSaveMapParams(tenNoGo, tenWalls, 0, noMopZones = tenNoMop)
+        assertFailsWith<MapEditException> { encodeSaveMapParams(List(11) { noGo }, emptyList(), 0) }
+        assertFailsWith<MapEditException> { encodeSaveMapParams(emptyList(), List(11) { wallA }, 0) }
+        assertFailsWith<MapEditException> { encodeSaveMapParams(emptyList(), emptyList(), 0, noMopZones = List(11) { tenNoMop.first() }) }
+        assertFailsWith<MapEditException> { encodeSaveMapParams(emptyList(), emptyList(), 0, mopOnlyZones = List(11) { mopOnly }) }
+        assertFailsWith<MapEditException> { encodeSaveMapParams(tenNoGo, tenWalls, 0, noMopZones = tenNoMop, mopOnlyZones = listOf(mopOnly)) }
         assertFailsWith<MapEditException> { encodeSaveMapParams(emptyList(), listOf(VirtualWall(-1, 0, 10, 10)), 0) }
         assertFailsWith<MapEditException> { encodeSaveMapParams(emptyList(), listOf(VirtualWall(0, 0, 51_201, 10)), 0) }
+    }
+
+    @Test
+    fun save_map_serializes_no_mop_and_mop_only_zones() {
+        val noMop = MapZone(1000, 2000, 3000, 2000, 3000, 1000, 1000, 1000, ZoneKind.NO_MOP)
+        val mopOnly = MapZone(4000, 5000, 6000, 5000, 6000, 4000, 4000, 4000, ZoneKind.MOP_ONLY)
+        assertEquals(
+            """{"data":[[1,24433,18882,22220,16918],""" +
+                """[0,30233,24477,31623,24477,31623,23066,30233,23066],""" +
+                """[2,1000,2000,3000,2000,3000,1000,1000,1000],""" +
+                """[3,4000,5000,6000,5000,6000,4000,4000,4000],[100,2]],"need_retry":1}""",
+            encodeSaveMapParams(listOf(noGo), listOf(wallA), mapIndex = 2, noMopZones = listOf(noMop), mopOnlyZones = listOf(mopOnly)).toString(),
+        )
     }
 
     @Test
@@ -99,13 +124,83 @@ class MapEditCommandsTest {
     @Test
     fun thresholds_match_capture() {
         assertEquals(
-            """{"map_index":0,"sides_infos":[[0,0,0,0],[0,0,0,0]],"zones":""" +
+            """{"attrs":[0,0],"map_index":0,"side_heights":[[0,0,0,0],[0,0,0,0]],"sides_infos":[[0,0,0,0],[0,0,0,0]],"zones":""" +
                 """[[2,30294,26592,30281,25684,30167,25685,30180,26593],[2,26240,17598,27347,16642,27273,16556,26165,17512]]}""",
             encodeThresholdParams(listOf(thresholdA, thresholdB), 0).toString(),
         )
         assertEquals(
-            """{"map_index":0,"sides_infos":[[0,0,0,0]],"zones":[[2,30294,26592,30281,25684,30167,25685,30180,26593]]}""",
+            """{"attrs":[0],"map_index":0,"side_heights":[[0,0,0,0]],"sides_infos":[[0,0,0,0]],"zones":[[2,30294,26592,30281,25684,30167,25685,30180,26593]]}""",
             encodeThresholdParams(listOf(thresholdA), 0).toString(),
+        )
+    }
+
+    @Test
+    fun thresholds_preserve_smart_sills_ramp_metadata_and_deleted_high_sills() {
+        val smart = thresholdA.copy(sillMeta = DoorSillMeta(sillType = DOOR_SILL_TYPE_SMART, fromRobot = true))
+        val ramp = thresholdB.copy(
+            sillMeta = DoorSillMeta(
+                sillType = DOOR_SILL_TYPE_REAL,
+                sides = listOf(1, 0, 1, 0),
+                attrs = 2,
+                sideHeights = listOf(18, 0, 18, 0),
+                fromRobot = true,
+                originIndex = 0,
+            ),
+        )
+        val deletedHigh = MapZone(
+            1000, 2000, 1900, 2000, 1900, 1886, 1000, 1886,
+            ZoneKind.THRESHOLD,
+            sillMeta = DoorSillMeta(
+                sillType = DOOR_SILL_TYPE_REAL,
+                sides = listOf(0, 1, 0, 0),
+                attrs = 1,
+                sideHeights = listOf(0, 24, 0, 0),
+                fromRobot = true,
+                originIndex = 1,
+            ),
+        )
+        // Remaining: [smart (type 1), moved ramp (type 2)]; deletedHigh emits [3, 8 coords].
+        // Only type 2 appears in attrs, side_heights, and sides_infos!
+        val movedRamp = ramp.copy(x0 = ramp.x0 + 200, x1 = ramp.x1 + 200, x2 = ramp.x2 + 200, x3 = ramp.x3 + 200)
+        assertEquals(
+            """{"attrs":[2],"map_index":1,"side_heights":[[18,0,18,0]],"sides_infos":[[1,0,1,0]],"zones":[""" +
+                """[1,30294,26592,30281,25684,30167,25685,30180,26593],""" +
+                """[2,26440,17598,27547,16642,27473,16556,26365,17512],""" +
+                """[3,1000,2000,1900,2000,1900,1886,1000,1886]]}""",
+            encodeThresholdParams(
+                thresholds = listOf(smart, movedRamp),
+                mapIndex = 1,
+                originalThresholds = listOf(ramp, deletedHigh, smart),
+            ).toString(),
+        )
+        // Legacy CustomDoorSill-only format skips SmartSills and writes zone_data quads.
+        assertEquals(
+            """{"map_index":1,"zone_data":[[26240,17598,27347,16642,27273,16556,26165,17512]]}""",
+            encodeDoorSillBlocksParams(listOf(smart, ramp), mapIndex = 1).toString(),
+        )
+        assertTrue(supportsCustomDoorSillOnly("00000020"))
+        assertFalse(supportsCustomDoorSillOnly("00000420"))
+        assertTrue(supportsSmartDoorSill("00000420"))
+    }
+
+    @Test
+    fun cliff_forbidden_zones_format_and_limit() = runTest {
+        val cliff = MapZone(5000, 6000, 7000, 6000, 7000, 5000, 5000, 5000, ZoneKind.CLIFF)
+        assertEquals(
+            """{"map_index":3,"zones":[[1,5000,6000,7000,6000,7000,5000,5000,5000]]}""",
+            encodeCliffForbiddenParams(listOf(cliff), mapIndex = 3).toString(),
+        )
+        assertFailsWith<MapEditException> { encodeCliffForbiddenParams(List(11) { cliff }, mapIndex = 0) }
+        val refused = sendMapEditCategories(
+            restrictions = null,
+            carpets = null,
+            thresholds = null,
+            cliffs = { throw RobotUnsupportedCommandException("app_set_smart_cliff_forbidden") },
+        )
+        assertEquals(setOf(ZoneKind.CLIFF), refused)
+        assertEquals(
+            "This robot doesn't support cliff zones, so they were not saved.",
+            unsupportedMapEditMessage(refused, savedOther = false),
         )
     }
 
@@ -153,6 +248,8 @@ class MapEditCommandsTest {
         assertEquals("""{"data":[[21,4,-1]]}""", encodeGroundMaterialParams(21, 4, null).toString())
         assertEquals("""{"data":[[24,3,90]]}""", encodeGroundMaterialParams(24, 3, 90).toString())
         assertEquals("""{"data":[[16,0,-1]]}""", encodeGroundMaterialParams(16, 0, null).toString())
+        // Robots without FloorDirection (low32 bit 11 / 2048) expect a 2-tuple [segment, material].
+        assertEquals("""{"data":[[21,4]]}""", encodeGroundMaterialParams(21, 4, null, includeDirection = false).toString())
     }
 
     @Test
@@ -259,15 +356,19 @@ class MapEditCommandsTest {
 
     @Test
     fun save_blocker() {
-        fun map(noMop: List<MapZone> = emptyList(), blocks: Set<Int> = emptySet()) = ParsedMap(
+        fun map(
+            noMop: List<MapZone> = emptyList(),
+            mopOnly: List<MapZone> = emptyList(),
+            blocks: Set<Int> = emptySet(),
+        ) = ParsedMap(
             width = 1, height = 1, grid = ByteArray(1), rooms = emptyList(), resolution = 0.05f,
-            noMopZones = noMop, unmodeledRestrictionBlocks = blocks, format = MapFormat.LEGACY,
+            noMopZones = noMop, mopOnlyZones = mopOnly, unmodeledRestrictionBlocks = blocks, format = MapFormat.LEGACY,
         )
         assertNull(restrictionSaveBlocker(map(), mapIndex = 0))
-        // Cliffs and smart door sills have their own storage; save_map never carries them.
-        assertNull(restrictionSaveBlocker(map(blocks = setOf(19, 30, 31)), mapIndex = 0))
-        assertTrue(restrictionSaveBlocker(map(blocks = setOf(23)), 0)!!.contains("mop-only"))
-        assertTrue(restrictionSaveBlocker(map(noMop = listOf(noGo.copy(kind = ZoneKind.NO_MOP))), 0)!!.contains("no-mop"))
+        // No-mop and mop-only zones are now serialized losslessly in save_map; cliffs and smart sills have their own RPCs.
+        assertNull(restrictionSaveBlocker(map(noMop = listOf(noGo.copy(kind = ZoneKind.NO_MOP))), mapIndex = 0))
+        assertNull(restrictionSaveBlocker(map(mopOnly = listOf(noGo.copy(kind = ZoneKind.MOP_ONLY))), mapIndex = 0))
+        assertTrue(restrictionSaveBlocker(map(blocks = setOf(999)), 0)!!.contains("unmodeled"))
         assertNull(restrictionSaveBlocker(map(), mapIndex = 1))
         assertTrue(restrictionSaveBlocker(map(), mapIndex = null)!!.contains("which saved map"))
     }
@@ -347,12 +448,21 @@ class MapEditCommandsTest {
     }
 
     @Test
-    fun map_names_are_limited_to_plain_ascii() {
+    fun map_names_allow_utf8_under_30_bytes() {
         assertNull(mapNameBlocker("Hus"))
         assertNull(mapNameBlocker("1st floor - East"))
+        assertNull(mapNameBlocker("Kælder"))
+        assertNull(mapNameBlocker("Første sal"))
+        assertNull(mapNameBlocker("a".repeat(29)))
+        assertEquals(
+            """[{"length":7,"multi_map":0,"name":"Kælder"}]""",
+            encodeNameMultiMapParams(0, "  Kælder  ").toString(),
+        )
         assertTrue(mapNameBlocker("   ") != null)
-        assertTrue(mapNameBlocker("Kælder") != null)
-        assertFailsWith<MapEditException> { encodeNameMultiMapParams(0, "Første sal") }
+        assertTrue(mapNameBlocker("a".repeat(30)) != null)
+        // 10 3-byte UTF-8 characters = 30 bytes -> rejected.
+        assertTrue(mapNameBlocker("一".repeat(10)) != null)
+        assertFailsWith<MapEditException> { encodeNameMultiMapParams(0, "a".repeat(30)) }
     }
 
     @Test
@@ -378,6 +488,11 @@ class MapEditCommandsTest {
                 """[[25744,26784,26536,26784,26536,25992,25744,25992],[24837,26196,25629,26196,25629,25404,24837,25404]]}""",
             encodeCarpetAreaParams(listOf(round, rect), 0, withFlags = true).toString(),
         )
+        // Custom Carpet Clean models without CarpetShapeType send flags = 0 for newly drawn carpets.
+        assertEquals(
+            """{"flags":[0],"map_index":0,"type":1,"zone_data":[[24837,26196,25629,26196,25629,25404,24837,25404]]}""",
+            encodeCarpetAreaParams(listOf(rect), 0, withFlags = true, defaultNewFlags = INHERIT_GLOBAL_CARPET_FLAGS).toString(),
+        )
     }
 
     @Test
@@ -386,6 +501,7 @@ class MapEditCommandsTest {
         assertEquals(1, VacuumStatus(mapStatus = 7).loadedMapFlag)
         assertEquals(2, VacuumStatus(mapStatus = 11).loadedMapFlag)
         assertEquals(UNSAVED_MAP_FLAG, VacuumStatus(mapStatus = 253).loadedMapFlag)
+        assertEquals(UNSAVED_MAP_FLAG, VacuumStatus(mapStatus = 252).loadedMapFlag)
         assertNull(VacuumStatus().loadedMapFlag)
     }
 
@@ -652,5 +768,48 @@ class MapEditCommandsTest {
             emptySet(),
             advertisedUnsupportedMapEdits(636084721975295L, "0000000000002000", mapHasCarpets = true, mapHasThresholds = true),
         )
+    }
+
+    @Test
+    fun ignore_carpet_zones_encode_full_set_and_enforce_limit() {
+        val z1 = MapZone(1000, 2000, 3000, 2000, 3000, 1000, 1000, 1000, ZoneKind.IGNORE_CARPET)
+        val z2 = MapZone(4000, 5000, 6000, 5000, 6000, 4000, 4000, 4000, ZoneKind.IGNORE_CARPET)
+        assertEquals(
+            """{"map_index":2,"zone_data":[[1000,2000,3000,2000,3000,1000,1000,1000],[4000,5000,6000,5000,6000,4000,4000,4000]],"need_retry":1}""",
+            encodeIgnoreCarpetZoneParams(listOf(z1, z2), mapIndex = 2).toString(),
+        )
+        assertFailsWith<MapEditException> {
+            encodeIgnoreCarpetZoneParams(List(11) { z1 }, mapIndex = 0)
+        }
+    }
+
+    @Test
+    fun ignore_identify_area_and_dirty_objects_encode_expected_shapes() {
+        val obsA = MapObstacle(x = 24500, y = 26100, type = 3, photoId = "p1", confidence = 85f, ignored = true)
+        val obsB = MapObstacle(x = 27800, y = 22400, type = 9, photoId = null, confidence = null, ignored = true)
+        assertEquals(
+            """{"data":[[1,0],[2,24500,26100,3],[2,27800,22400,9]],"need_retry":1}""",
+            encodeIgnoreIdentifyAreaParams(mapIndex = 0, obstacles = listOf(obsA, obsB)).toString(),
+        )
+        assertFailsWith<MapEditException> {
+            encodeIgnoreIdentifyAreaParams(mapIndex = 0, obstacles = List(51) { obsA })
+        }
+        assertEquals(
+            """{"map_index":1,"data":[[12000,15000],[18000,19000]]}""",
+            encodeIgnoreDirtyObjectsParams(mapIndex = 1, points = listOf(12000 to 15000, 18000 to 19000)).toString(),
+        )
+    }
+
+    @Test
+    fun sync_rooms_info_and_map_lifecycle_helpers_encode_expected_shapes() {
+        assertEquals(
+            """[{"id":"1001","name":"Room A"},{"id":"1002","name":"Room B"}]""",
+            kotlinx.serialization.json.JsonArray(
+                encodeSyncRoomsInfoParams(listOf("1001" to "Room A", "1002" to "Room B")),
+            ).toString(),
+        )
+        assertEquals("""[{"use_new_map":1}]""", cleanNewMapParams().toString())
+        assertEquals("""{"update":0}""", updateUnsavedMapParams(0).toString())
+        assertEquals("""{"update":2}""", updateUnsavedMapParams(2).toString())
     }
 }
