@@ -12,7 +12,8 @@ class MapFurnitureGeometryTest {
     @Test fun every_catalog_choice_has_a_distinct_named_symbol() {
         val symbols = FURNITURE_CATALOG.map { furnitureSymbol(it.type, it.subtype) }
         symbols.forEach { assertNotEquals(FurnitureSymbol.UNKNOWN, it) }
-        assertEquals(21, symbols.distinct().size)
+        assertEquals(38, FURNITURE_CATALOG.size)
+        assertEquals(FURNITURE_CATALOG.size, symbols.distinct().size)
     }
 
     @Test fun verified_types_get_recognizable_symbols_and_unknown_pairs_keep_footprints() {
@@ -20,6 +21,9 @@ class MapFurnitureGeometryTest {
         assertEquals(FurnitureSymbol.ARMCHAIR, furnitureSymbol(46, 1))
         assertEquals(FurnitureSymbol.DINING_SET, furnitureSymbol(47, 0))
         assertEquals(FurnitureSymbol.BED, furnitureSymbol(45, 1))
+        assertEquals(FurnitureSymbol.BABY_CRIB, furnitureSymbol(45, 3))
+        assertEquals(FurnitureSymbol.TOILET, furnitureSymbol(44, 0))
+        assertEquals(FurnitureSymbol.FAN, furnitureSymbol(73, 0))
         assertEquals(FurnitureSymbol.UNKNOWN, furnitureSymbol(45, 9))
         assertEquals(FurnitureSymbol.UNKNOWN, furnitureSymbol(247, 0))
     }

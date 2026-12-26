@@ -9,7 +9,9 @@ import com.kodraliu.localrock.shared.vacuum.map.ParsedMapPoint
 import com.kodraliu.localrock.shared.vacuum.map.furnitureKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
@@ -24,7 +26,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Positive keys are stable robot IDs; negative keys exist only in an unsaved local draft. */
-data class FurniturePlacement(val key: Int, val type: Int, val subtype: Int, val corners: List<ParsedMapPoint>) {
+data class FurniturePlacement(
+    val key: Int,
+    val type: Int,
+    val subtype: Int,
+    val corners: List<ParsedMapPoint>,
+    val direction: Int = 1,
+) {
     val kind: FurnitureKind? get() = furnitureKind(type, subtype)
     val widthMm: Double get() = distance(corners[0], corners[1])
     val depthMm: Double get() = distance(corners[0], corners[3])
@@ -91,15 +99,17 @@ fun validFurniturePlacement(item: FurniturePlacement): Boolean {
 
 fun MapFurniture.editablePlacement(): FurniturePlacement? =
     if (!isVisible || id !in 1..255) null
-    else FurniturePlacement(id, type, subtype, cornersMm).takeIf(::validFurniturePlacement)
+    else FurniturePlacement(id, type, subtype, cornersMm, direction = direction).takeIf(::validFurniturePlacement)
 
-data class FurnitureSnapshot(val map: ParsedMap, val support: FurnitureSupport = FurnitureSupport.UNKNOWN) {
+data class FurnitureSnapshot(
+    val map: ParsedMap,
+    val support: FurnitureSupport = FurnitureSupport.UNKNOWN,
+    val mapFlag: Int = 0,
+) {
     val placements: List<FurniturePlacement> get() = map.furniture.mapNotNull { it.editablePlacement() }
 }
 
-fun furnitureMapBlocker(map: ParsedMap, mapIndex: Int?): String? = when {
-    // save_furnitures still uses map_flag=0; the general map editor supports more floors.
-    mapIndex != 0 -> "Furniture editing is available only on the first saved map."
+fun furnitureMapBlocker(map: ParsedMap, mapIndex: Int?): String? = mapIndexBlocker(mapIndex) ?: when {
     map.format != MapFormat.LEGACY -> "Furniture editing is not available for this map format yet."
     map.furnitureBlocks.any { !it.hasKnownLayout } -> "This map uses a furniture layout LocalRock cannot edit yet."
     map.furniture.any { it.id !in 1..255 } || map.furniture.map { it.id }.distinct().size != map.furniture.size ->
@@ -124,15 +134,15 @@ internal data class FurnitureEditPlan(
     fun params(): JsonObject = JsonObject(mapOf(
         "data" to JsonArray(changed.map { item ->
             JsonArray((listOf(1, if (item.key < 0) -1 else item.key) +
-                item.corners.flatMap { listOf(it.x, it.y) } + listOf(item.type, item.subtype, 1)).map(::JsonPrimitive))
+                item.corners.flatMap { listOf(it.x, it.y) } + listOf(item.type, item.subtype, item.direction)).map(::JsonPrimitive))
         } + deleted.sorted().map { JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(it))) }),
-        "map_flag" to JsonPrimitive(0),
+        "map_flag" to JsonPrimitive(baseline.mapFlag),
     ))
 }
 
 internal fun furnitureEditPlan(baseline: FurnitureSnapshot, draft: List<FurniturePlacement>): FurnitureEditPlan {
     baseline.support.blockedReason?.let { throw MapEditException(it) }
-    furnitureMapBlocker(baseline.map, 0)?.let { throw MapEditException(it) }
+    furnitureMapBlocker(baseline.map, baseline.mapFlag)?.let { throw MapEditException(it) }
     val original = baseline.placements.associateBy { it.key }
     if (draft.map { it.key }.distinct().size != draft.size || draft.any { !validFurniturePlacement(it) })
         throw MapEditException("One furniture item has an invalid size or position.")
@@ -158,7 +168,7 @@ private fun matchesPlacement(expected: FurniturePlacement, actual: MapFurniture)
 }
 
 internal fun furnitureEditsConfirmed(plan: FurnitureEditPlan, map: ParsedMap): Boolean {
-    if (furnitureMapBlocker(map, 0) != null) return false
+    if (furnitureMapBlocker(map, plan.baseline.mapFlag) != null) return false
     val actual = map.furniture.associateBy { it.id }.toMutableMap()
     val updates = plan.changed.filter { it.key > 0 }.associateBy { it.key }
     for (original in plan.baseline.map.furniture) {
@@ -209,31 +219,51 @@ internal suspend fun commitFurnitureEdits(
     val plan = furnitureEditPlan(baseline, draft)
     val current = readFresh()
     current.support.blockedReason?.let { throw MapEditException(it) }
-    if (!sameFurnitureBase(baseline.map, current.map))
+    if (current.mapFlag != baseline.mapFlag || !sameFurnitureBase(baseline.map, current.map))
         throw MapEditException("The robot's map changed while you were editing. Reload it to start from the latest furniture.")
     if (plan.isEmpty) return current
     val empty = JsonArray(emptyList())
-    var writeFailure: Throwable? = null
-    var endFailure: Throwable? = null
     var mayHaveStarted = true
+    var activeWriteFailure: Throwable? = null
     try {
         val started = send("start_edit_map", empty)
         if (started.error != null) mayHaveStarted = false
         started.requireFurnitureAck("start_edit_map")
         send("save_furnitures", plan.params()).requireFurnitureAck("save_furnitures")
     } catch (e: Throwable) {
-        writeFailure = e
+        activeWriteFailure = e
+        throw e
     } finally {
-        if (mayHaveStarted) withContext(NonCancellable) {
-            try { withTimeout(15_000) { send("end_edit_map", empty).requireFurnitureAck("end_edit_map") } }
-            catch (e: Throwable) { endFailure = e }
+        if (mayHaveStarted) {
+            withContext(NonCancellable) {
+                try {
+                    withTimeout(15_000) { send("end_edit_map", empty).requireFurnitureAck("end_edit_map") }
+                } catch (e: Throwable) {
+                    val prior = activeWriteFailure
+                    if (prior != null) {
+                        prior.addSuppressed(e)
+                    } else {
+                        throw MapEditException(
+                            "Furniture may have been saved, but the edit session could not be closed. Reload the map before editing again.",
+                        )
+                    }
+                }
+            }
         }
     }
-    writeFailure?.let { throw it }
-    endFailure?.let { throw MapEditException("Furniture may have been saved, but the edit session could not be closed. Reload the map before editing again.") }
     repeat(4) { attempt ->
         if (attempt > 0) readbackDelay()
-        val fresh = try { readFresh() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        val fresh = try {
+            readFresh()
+        } catch (e: Exception) { // exception-policy: transient-retry
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            if (attempt == 3) {
+                throw MapEditException(
+                    "The robot accepted the edit, but its map has not confirmed all changes. Reload before making another edit.",
+                )
+            }
+            null
+        }
         if (fresh != null && furnitureEditsConfirmed(plan, fresh.map)) return fresh
     }
     throw MapEditException("The robot accepted the edit, but its map has not confirmed all changes. Reload before making another edit.")

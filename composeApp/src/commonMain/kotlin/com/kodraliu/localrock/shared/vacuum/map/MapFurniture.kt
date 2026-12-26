@@ -11,13 +11,15 @@ data class MapFurniture internal constructor(val rawBytes: List<Int>) {
     val cornersMm: List<ParsedMapPoint> = List(4) { i ->
         ParsedMapPoint(rawBytes.u16(i * 4), rawBytes.u16(i * 4 + 2))
     }
+    val confidence: Int get() = rawBytes.u16(16)
     val type: Int get() = rawBytes[18]
     val subtype: Int get() = rawBytes[19]
     val displayFlag: Int get() = rawBytes[20]
     val id: Int get() = rawBytes[21]
+    val direction: Int get() = rawBytes[22]
 
-    /** Only flag 1 was verified as displayed. Hidden and unfamiliar flags remain in the model. */
-    val isVisible: Boolean get() = displayFlag == 1 && hasUsableFootprint
+    /** Byte 20 is `edited`: 0 = AI-recognized, 1 = user-confirmed. Flags >= 2 remain hidden. */
+    val isVisible: Boolean get() = (displayFlag == 0 || displayFlag == 1) && hasUsableFootprint
 
     /** Reject collapsed or crossed quads for drawing, without dropping their raw records. */
     val hasUsableFootprint: Boolean get() {

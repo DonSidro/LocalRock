@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.toSize
 import com.kodraliu.localrock.shared.vacuum.*
 import com.kodraliu.localrock.shared.vacuum.map.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.imageResource
 import kotlin.math.roundToInt
@@ -89,10 +91,15 @@ internal fun FurnitureEditScreen(viewModel: VacuumViewModel, onBack: () -> Unit,
     }
     suspend fun load() {
         working = true; notice = null
-        try { accept(repository.loadFurnitureEditor()) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { requiresReload = true; notice = e.message ?: "Couldn't load furniture. Try again." }
-        finally { working = false }
+        try {
+            accept(repository.loadFurnitureEditor())
+        } catch (e: Exception) { // exception-policy: worker-boundary
+            if (e is CancellationException) currentCoroutineContext().ensureActive()
+            requiresReload = true
+            notice = e.message ?: "Couldn't load furniture. Try again."
+        } finally {
+            working = false
+        }
     }
     LaunchedEffect(Unit) { load() }
     fun reload() { scope.launch { load() } }
@@ -136,9 +143,12 @@ internal fun FurnitureEditScreen(viewModel: VacuumViewModel, onBack: () -> Unit,
                             try {
                                 accept(repository.saveFurnitureEdits(base, edits))
                                 onSaved()
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { notice = e.message ?: "Couldn't confirm the save. Reload the map to check." }
-                            finally { working = false }
+                            } catch (e: Exception) { // exception-policy: worker-boundary
+                                if (e is CancellationException) currentCoroutineContext().ensureActive()
+                                notice = e.message ?: "Couldn't confirm the save. Reload the map to check."
+                            } finally {
+                                working = false
+                            }
                         }
                     }) { Text("Save") }
                     else TextButton(onClick = ::requestBack, modifier = Modifier.padding(end = 8.dp)) { Text("Done") }
@@ -262,10 +272,16 @@ internal fun FurnitureEditScreen(viewModel: VacuumViewModel, onBack: () -> Unit,
 
 @Composable
 private fun FurniturePreview(kind: FurnitureKind, modifier: Modifier) {
-    val artwork = furniturePreviewArtwork(kind.type, kind.subtype) ?: return
-    val image = imageResource(artwork.resource)
+    val artwork = furniturePreviewArtwork(kind.type, kind.subtype)
+    if (artwork != null) {
+        val image = imageResource(artwork.resource)
+        Canvas(modifier) {
+            drawIntoCanvas { drawFurniturePreviewImage(it, image, Rect(Offset.Zero, size), 3.dp.toPx()) }
+        }
+        return
+    }
     Canvas(modifier) {
-        drawIntoCanvas { drawFurniturePreviewImage(it, image, Rect(Offset.Zero, size), 3.dp.toPx()) }
+        drawIntoCanvas { drawFurniturePlanPreview(it, kind, Rect(Offset.Zero, size), 3.dp.toPx()) }
     }
 }
 
