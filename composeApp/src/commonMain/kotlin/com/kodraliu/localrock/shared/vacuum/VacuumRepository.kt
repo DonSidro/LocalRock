@@ -15,9 +15,12 @@ import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.mqtt.MqttTopics
 import com.kodraliu.localrock.shared.protocol.V1Response
 import com.kodraliu.localrock.shared.protocol.saveDebugBlob
+import com.kodraliu.localrock.shared.vacuum.map.DOOR_SILL_TYPE_REAL
 import com.kodraliu.localrock.shared.vacuum.map.FloorMaterial
+import com.kodraliu.localrock.shared.vacuum.map.INHERIT_GLOBAL_CARPET_FLAGS
 import com.kodraliu.localrock.shared.vacuum.map.MapFormat
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
+import com.kodraliu.localrock.shared.vacuum.map.NEW_RECT_CARPET_FLAGS
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
 import com.kodraliu.localrock.shared.vacuum.map.VirtualWall
@@ -785,8 +788,12 @@ class VacuumRepository(
         carpets: List<MapZone>,
         thresholds: List<MapZone>,
         editedMapIndex: Int? = null,
+        noMopZones: List<MapZone>? = null,
+        mopOnlyZones: List<MapZone>? = null,
+        cliffZones: List<MapZone>? = null,
     ): Unit = mapEditMutex.withLock {
         val map = editableMap()
+        runCatching { fetchRobotFeatureSet() }
         runCatching { fetchFloorMaps() }
         if (!_floorMapsLoaded.value) {
             throw MapEditException("Couldn't read the robot's saved maps, so nothing was saved. Try again.")
@@ -796,30 +803,62 @@ class VacuumRepository(
         mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
         val index = mapIndex!!
         mapSwitchedBlocker(editedMapIndex, index)?.let { throw MapEditException(it) }
-        val restrictionsChanged = !restrictionsMatch(map, noGoZones, map.noMopZones, walls)
+        val targetNoMop = noMopZones ?: map.noMopZones
+        val targetMopOnly = mopOnlyZones ?: map.mopOnlyZones
+        val targetCliffs = cliffZones ?: map.cliffZones
+        val restrictionsChanged = !restrictionsMatch(map, noGoZones, targetNoMop, walls, targetMopOnly)
         val carpetsChanged = !sameZones(carpets, map.carpetAreas)
-        val thresholdsChanged = !sameZones(thresholds, map.thresholds)
-        if (!restrictionsChanged && !carpetsChanged && !thresholdsChanged) return@withLock
+        val thresholdsChanged = !sameZones(thresholds, map.thresholds) ||
+            thresholds.count { (it.sillMeta?.sillType ?: DOOR_SILL_TYPE_REAL) == DOOR_SILL_TYPE_REAL } !=
+            map.thresholds.count { (it.sillMeta?.sillType ?: DOOR_SILL_TYPE_REAL) == DOOR_SILL_TYPE_REAL }
+        val cliffsChanged = !sameZones(targetCliffs, map.cliffZones)
+        if (!restrictionsChanged && !carpetsChanged && !thresholdsChanged && !cliffsChanged) return@withLock
         if (restrictionsChanged) restrictionSaveBlocker(map, mapIndex)?.let { throw MapEditException(it) }
+        val nfs = _robotFeatureSet.value
+        val carpetCustomClean = newFeatureBit(nfs, 49)
+        val carpetShapes = newFeatureBit(nfs, 119)
+        val withCarpetFlags = map.carpetFlagsPresent || carpetCustomClean
+        val defaultCarpetFlags = if (carpetCustomClean && !carpetShapes) {
+            INHERIT_GLOBAL_CARPET_FLAGS
+        } else {
+            NEW_RECT_CARPET_FLAGS
+        }
+        val legacyDoorSillBlocks = supportsCustomDoorSillOnly(nfs)
         val refused = session.inEditSession {
             sendMapEditCategories(
-                restrictions = if (restrictionsChanged) suspend { session.saveMap(noGoZones, walls, index) } else null,
-                carpets = if (carpetsChanged) suspend { session.setCarpetAreas(carpets, index, map.carpetFlagsPresent) } else null,
-                thresholds = if (thresholdsChanged) suspend { session.setThresholds(thresholds, index) } else null,
+                restrictions = if (restrictionsChanged) suspend {
+                    session.saveMap(noGoZones, walls, index, targetNoMop, targetMopOnly)
+                } else null,
+                carpets = if (carpetsChanged) suspend {
+                    session.setCarpetAreas(carpets, index, withCarpetFlags, defaultCarpetFlags)
+                } else null,
+                thresholds = if (thresholdsChanged) suspend {
+                    session.setThresholds(
+                        thresholds,
+                        index,
+                        originalThresholds = map.thresholds,
+                        legacyBlocksOnly = legacyDoorSillBlocks,
+                    )
+                } else null,
+                cliffs = if (cliffsChanged) suspend {
+                    session.setCliffForbiddenZones(targetCliffs, index)
+                } else null,
             )
         }
         if (refused.isNotEmpty()) _unsupportedMapEdits.value = _unsupportedMapEdits.value + refused
         awaitMap { m ->
             val carpetsShown = sameZones(carpets, m.carpetAreas) &&
                 m.carpetAreas.count { it.isRoundCarpet } == carpets.count { it.isRoundCarpet }
-            restrictionsMatch(m, noGoZones, map.noMopZones, walls) &&
+            restrictionsMatch(m, noGoZones, targetNoMop, walls, targetMopOnly) &&
                 (ZoneKind.CARPET in refused || carpetsShown) &&
-                (ZoneKind.THRESHOLD in refused || sameZones(thresholds, m.thresholds))
+                (ZoneKind.THRESHOLD in refused || sameZones(thresholds, m.thresholds)) &&
+                (ZoneKind.CLIFF in refused || sameZones(targetCliffs, m.cliffZones))
         } ?: throw MapEditException(NOT_CONFIRMED)
         if (refused.isNotEmpty()) {
             val savedOther = restrictionsChanged ||
                 (carpetsChanged && ZoneKind.CARPET !in refused) ||
-                (thresholdsChanged && ZoneKind.THRESHOLD !in refused)
+                (thresholdsChanged && ZoneKind.THRESHOLD !in refused) ||
+                (cliffsChanged && ZoneKind.CLIFF !in refused)
             throw UnsupportedMapEditException(refused, savedOther)
         }
     }
@@ -878,14 +917,19 @@ class VacuumRepository(
             if (direction != null && material != FloorMaterial.WOOD) {
                 throw MapEditException("Only wood floors have a direction")
             }
-            session.inEditSession { session.setSegmentGroundMaterial(segment, material.id, direction) }
+            runCatching { fetchRobotFeatureSet() }
+            val includeDirection = _robotFeatureSet.value
+                ?.takeIf { it.length >= 8 }
+                ?.let { newFeatureBit(it, FLOOR_DIRECTION_FEATURE_BIT) }
+                ?: true
+            session.inEditSession { session.setSegmentGroundMaterial(segment, material.id, direction, includeDirection) }
             if (map.segmentMaterials.isEmpty()) {
                 runCatching { fetchMap() }
                 return@withLock false
             }
             awaitMap { m ->
                 m.segmentMaterials[segment] == material.id &&
-                    (direction == null || m.segmentMaterialDirections[segment] == direction)
+                    (!includeDirection || direction == null || m.segmentMaterialDirections[segment] == direction)
             } ?: throw MapEditException(NOT_CONFIRMED)
             true
         }
@@ -1883,9 +1927,11 @@ class VacuumRepository(
         readMap(session.fetchCleanRecordMap(createSecurityData(rriotKeyProvider()), beginEpoch).data)
     }
 
+    private fun isCarpetCustomCleanSupported(): Boolean = newFeatureBit(_robotFeatureSet.value, 49)
+
     private fun readMap(data: ByteArray): ParsedMap =
         runCatching { parseB01Map(data) }.getOrNull()
-            ?: runCatching { parseLegacyMap(data) }.getOrNull()
+            ?: runCatching { parseLegacyMap(data, carpetCustomCleanSupported = isCarpetCustomCleanSupported()) }.getOrNull()
             ?: throw MapEditException("The robot sent a map this app can't read")
 
     private val photoMutex = Mutex()
@@ -1939,7 +1985,7 @@ class VacuumRepository(
             // Try B01 first (Q-series / newer firmware), then legacy "rr"-magic (S-series).
             val b01 = runCatching { parseB01Map(resp.data) }
             val parsed = b01.getOrNull()
-                ?: runCatching { parseLegacyMap(resp.data) }.getOrNull()
+                ?: runCatching { parseLegacyMap(resp.data, carpetCustomCleanSupported = isCarpetCustomCleanSupported()) }.getOrNull()
             _parsedMap.value = parsed
             if (parsed != null && parsed.rooms.isNotEmpty()) {
                 _rooms.value = parsed.rooms
