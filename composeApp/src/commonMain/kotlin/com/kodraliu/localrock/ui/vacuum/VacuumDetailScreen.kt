@@ -1943,7 +1943,7 @@ private fun RoomCleanModesEditor(
                             // The route is hidden without water. A Qrevo S Pro (02.33.88) refuses Deep and Deep+ in a
                             // room that vacuums and a Qrevo Curv 2 Flow refuses Deep in any room, so a hidden one
                             // would make the whole save fail.
-                            val route = if (deepRouteRefusedWhileVacuuming && water == WaterBoxMode.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
+                            val route = if (water == WaterBoxMode.OFF && mode.mopMode in DEEP_ROUTES) MopRoute.STANDARD else mode.mopMode
                             val seq = if (fan == VacuumFanPower.OFF || water == WaterBoxMode.OFF) 0 else mode.seqType
                             update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route, seqType = seq))
                         }

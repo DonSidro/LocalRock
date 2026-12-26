@@ -137,4 +137,15 @@ class RoomCleanModesTest {
         // A robot that does not hold the new values reports its defaults, so the save is not confirmed.
         assertFalse(roomCleanModesStored(sent, listOf(RoomCleanMode(1, 103, 202, 300))))
     }
+
+    @Test
+    fun stored_check_ignores_whether_the_robot_reported_repeat_and_seq_type() {
+        // A room with no stored settings starts from the defaults, sent without the two keys.
+        // The robot then answers with both keys, and the save must still confirm.
+        val sent = roomCleanModesFor(listOf(1), emptyList())
+        val answer = Json.parseToJsonElement(
+            """[{"segment":1,"fan_power":102,"water_box_mode":201,"mop_mode":300,"repeat":1,"seq_type":0}]"""
+        )
+        assertTrue(roomCleanModesStored(sent, parseCustomizeCleanMode(answer)))
+    }
 }

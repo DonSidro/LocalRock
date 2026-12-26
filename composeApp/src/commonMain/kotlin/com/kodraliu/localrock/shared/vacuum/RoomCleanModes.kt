@@ -106,7 +106,13 @@ internal fun parseCustomizeCleanMode(result: JsonElement?): List<RoomCleanMode> 
 
 /** True when the robot holds [sent], whatever else it holds and in whatever order. */
 internal fun roomCleanModesStored(sent: List<RoomCleanMode>, stored: List<RoomCleanMode>): Boolean {
-    fun normalized(m: RoomCleanMode) = m.copy(waterBoxMode = WaterBoxMode.normalize(m.waterBoxMode) ?: m.waterBoxMode)
+    // reportsRepeatSeq only records whether the robot's answer carried the two keys, so it is
+    // not a setting the save can confirm: a room with no stored settings is sent with false and
+    // read back with true once the robot reports them.
+    fun normalized(m: RoomCleanMode) = m.copy(
+        waterBoxMode = WaterBoxMode.normalize(m.waterBoxMode) ?: m.waterBoxMode,
+        reportsRepeatSeq = false,
+    )
     val held = stored.map(::normalized).toSet()
     return sent.all { normalized(it) in held }
 }
