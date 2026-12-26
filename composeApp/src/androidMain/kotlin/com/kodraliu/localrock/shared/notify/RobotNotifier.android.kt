@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,6 +18,7 @@ import com.kodraliu.localrock.shared.protocol.appContextOrNull
 internal object RobotNotifications {
     const val CHANNEL_ALERTS = "robot_alerts"
     const val CHANNEL_FINISHED = "robot_finished"
+    const val CHANNEL_UPKEEP = "robot_upkeep"
     const val CHANNEL_WATCHING = "robot_watching"
 
     /** Intent extra naming the robot a tapped notification should open. */
@@ -39,6 +42,8 @@ internal object RobotNotifications {
                 NotificationChannel(CHANNEL_ALERTS, "Robot needs attention", NotificationManager.IMPORTANCE_HIGH)
                     .apply { description = "Errors, a stuck robot, and dock problems" },
                 NotificationChannel(CHANNEL_FINISHED, "Cleaning finished", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_UPKEEP, "Maintenance", NotificationManager.IMPORTANCE_DEFAULT)
+                    .apply { description = "Brushes, the filter and other parts that are due" },
                 // Low importance: during a clean it changes every few seconds and must never make a sound.
                 NotificationChannel(CHANNEL_WATCHING, "Background watch and cleaning progress", NotificationManager.IMPORTANCE_LOW)
                     .apply { description = "Shown while LocalRock watches your robots; follows a clean while one runs" },
@@ -121,19 +126,36 @@ private object AndroidRobotNotifier : RobotNotifier {
         val context = appContextOrNull() ?: return
         RobotNotifications.ensureChannels(context)
         // One slot per robot and kind, so a newer alert replaces the one it supersedes.
-        val id = "${notification.duid}-${notification.alert}".hashCode()
-        val built = NotificationCompat.Builder(
+        val id = notification.slot.hashCode()
+        val builder = NotificationCompat.Builder(
             context,
-            if (notification.alert) RobotNotifications.CHANNEL_ALERTS else RobotNotifications.CHANNEL_FINISHED,
+            when {
+                notification.upkeep -> RobotNotifications.CHANNEL_UPKEEP
+                notification.alert -> RobotNotifications.CHANNEL_ALERTS
+                else -> RobotNotifications.CHANNEL_FINISHED
+            },
         )
             .setSmallIcon(R.drawable.ic_stat_robot)
             .setContentTitle(notification.title)
             .setContentText(notification.body)
+            // Lets a long list of parts open up instead of being cut off.
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
             .setPriority(if (notification.alert) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (notification.alert) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(RobotNotifications.openAppIntent(context, notification.duid, id))
             .setAutoCancel(true)
-            .build()
+        notification.imageBytes?.let { raw ->
+            runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size) }.getOrNull()?.let { bmp ->
+                builder
+                    .setLargeIcon(bmp)
+                    .setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(bmp)
+                            .bigLargeIcon(null as Bitmap?)
+                    )
+            }
+        }
+        val built = builder.build()
         RobotNotifications.show(context, id, built)
     }
 

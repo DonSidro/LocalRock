@@ -615,7 +615,7 @@ private fun ScheduleRow(title: String, value: String, onClick: () -> Unit) {
 /** A labelled group of single-choice chips that wraps onto more lines, so the chosen one is always in view. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> ChipRow(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> ChipRow(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(

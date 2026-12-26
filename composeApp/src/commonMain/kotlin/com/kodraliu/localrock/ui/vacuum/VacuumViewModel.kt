@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.shared.messages.MessageSeverity
+import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.model.SceneRunResult
 import com.kodraliu.localrock.shared.vacuum.AdvertisedFeature
@@ -72,6 +73,7 @@ class VacuumViewModel(
         "Device $duid not found — navigate to DeviceList first to load devices"
     }
 
+    val duid: String = device.duid
     val deviceName: String = device.name
     val modelName: String? = container.deviceRepository.productsByDuid.value[duid]?.model
     val modelDisplayName: String? = productDisplayName(container.deviceRepository.productsByDuid.value[duid])
@@ -198,6 +200,7 @@ class VacuumViewModel(
         }
     }
 
+    val notifyEnabled: StateFlow<Boolean> = container.appSettings.notifyEnabled
     val videoEnabled = container.appSettings.videoEnabled
     fun setVideoEnabled(value: Boolean) = container.appSettings.setVideoEnabled(value)
 
@@ -377,6 +380,12 @@ class VacuumViewModel(
         }
 
         viewModelScope.launch {
+            container.foregroundEvents.collect {
+                repository.requestImmediateRefresh()
+            }
+        }
+
+        viewModelScope.launch {
             repository.unresponsive.collect { quiet ->
                 if (quiet) {
                     loadLastKnown()
@@ -435,15 +444,27 @@ class VacuumViewModel(
             _busy.value = true
             try {
                 actionMutex.withLock {
-                    try {
-                        repository.fetchMap()
+                    suspend fun pull() {
+                        repository.refreshMapNow()
+                        runCatching { repository.refreshStatus() }
                         runCatching { repository.rooms() }
                         coroutineContext.ensureActive()
+                    }
+                    try {
+                        pull()
                     } catch (e: Throwable) {
                         coroutineContext.ensureActive()
-                        container.messages.error(describe(e))
-                        runCatching { repository.forceReconnect() }
-                        coroutineContext.ensureActive()
+                        if (e is TimeoutCancellationException || e is MqttClientException) {
+                            repository.reconnectAndAwait()
+                            try {
+                                pull()
+                            } catch (retryError: Throwable) {
+                                coroutineContext.ensureActive()
+                                container.messages.error(describe(retryError))
+                            }
+                        } else {
+                            container.messages.error(describe(e))
+                        }
                     }
                 }
             } finally {

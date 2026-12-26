@@ -87,7 +87,7 @@ The app implements the Roborock protocol (Hawk‑signed REST + MQTT‑over‑TLS
 
 - **Live map** — real‑time robot map with zoom/pan, coloured rooms with their floor types, room names you can tap to select, cleaning path, obstacles with their names and photos, no‑go zones, walls and carpets
 - **Rotate and 3D** — turn the flat map in quarter turns, or switch to a 3D view you can turn and tilt
-- **Full cleaning control** — start / pause / stop / dock, room and zone cleaning; drawn zones can be moved, resized and deleted
+- **Full cleaning control** — start / pause / stop / dock, room and zone cleaning; drawn zones can be moved, resized and deleted, and cleaned up to three times
 - **Cleaning modes** — Vac & Mop, Mop or Vacuum, with suction power, water flow, route and cleaning count; **SmartPlan** and **vacuum then mop** on robots that support them
 - **Per‑room settings** — give each room its own suction, water and route for one run
 - **Room cleaning** — pick rooms in the order they should be cleaned, with real names pulled from your home data, and set a default cleaning order for a full clean
@@ -105,7 +105,7 @@ The app implements the Roborock protocol (Hawk‑signed REST + MQTT‑over‑TLS
 - **Matter** — show the robot's Matter setup code as a QR code to add it to a Matter home
 - **Find my pet** — send a robot with pet patrol out to look for your pet
 - **Firmware updates** — check for new firmware and install it; your server asks Roborock's cloud on your behalf, so the robot and the app stay off it
-- **Robot alerts** — optional notifications when a robot gets stuck, finishes cleaning, or its dock needs attention; on Android a background watch keeps them coming while the app is closed and can show cleaning progress
+- **Robot alerts** — optional notifications when a robot gets stuck, finishes cleaning, needs maintenance, or its dock needs attention; on Android a background watch keeps them coming while the app is closed and can show cleaning progress
 - **Status & consumables** — battery, state, cleaning stats, and maintenance counted the way the official app counts it
 - **Offline robots** — when a robot stops answering, where and when it was last seen; a robot the server has never heard from shows as **Not paired yet** and opens Add vacuum
 - **Cleaning history** — past sessions with their run map and timeline, Cruise runs, and lifetime totals

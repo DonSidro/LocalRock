@@ -15,6 +15,9 @@ sealed interface RobotEvent {
 
     /** The dock needs attention: water empty, dirty tank full, and so on. */
     data class DockAlert(val code: Int) : RobotEvent
+
+    /** Parts are at the end of their counted life. [parts] is every part that is due, not only the new ones. */
+    data class PartsDue(val parts: List<WearPart>) : RobotEvent
 }
 
 /**
@@ -91,12 +94,44 @@ data class RobotNotification(
     val body: String,
     /** True for something that needs a person, false for good news. */
     val alert: Boolean,
-)
+    /** True for maintenance, which needs a person as well but can wait. */
+    val upkeep: Boolean = false,
+    /** Optional JPEG/PNG bytes to show as a rich BigPicture preview in the notification shade. */
+    val imageBytes: ByteArray? = null,
+) {
+    /** One per robot and kind, so a newer notification replaces only the one it supersedes. */
+    val slot: String get() = "$duid-${if (upkeep) "upkeep" else if (alert) "alert" else "finished"}"
+}
+
+/**
+ * Posts a system notification for a newly spotted pet only when Robot alerts ([notifyEnabled]) are
+ * turned on. The in-app banner is shown regardless.
+ */
+fun postPetFoundNotification(
+    notifyEnabled: Boolean,
+    notifier: RobotNotifier,
+    duid: String,
+    deviceName: String,
+    imageBytes: ByteArray,
+) {
+    if (!notifyEnabled) return
+    notifier.post(
+        RobotNotification(
+            duid = duid,
+            title = "Pet found!",
+            body = "$deviceName spotted a pet and snapped a photo.",
+            alert = false,
+            imageBytes = imageBytes,
+        )
+    )
+}
 
 fun RobotEvent.toNotification(duid: String, deviceName: String): RobotNotification = when (this) {
     is RobotEvent.Error -> RobotNotification(duid, deviceName, VacuumErrorCodes.describe(code), alert = true)
     is RobotEvent.DockAlert -> RobotNotification(duid, deviceName, DockErrorCodes.describe(code), alert = true)
     is RobotEvent.CleanFinished -> RobotNotification(duid, deviceName, finishedText(areaMm2, seconds), alert = false)
+    is RobotEvent.PartsDue ->
+        RobotNotification(duid, deviceName, "Maintenance due: ${parts.joinToString { it.label }}", alert = false, upkeep = true)
 }
 
 /**
