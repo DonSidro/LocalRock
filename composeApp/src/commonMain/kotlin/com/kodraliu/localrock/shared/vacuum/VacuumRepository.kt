@@ -708,20 +708,21 @@ class VacuumRepository(
         _status.update { it.merge(fresh) }
         if (fresh.state == null || fresh.inCleaning != 0 || fresh.state in ACTIVE_STATES)
             throw MapEditException("Let the robot finish its current task before editing furniture.")
-        if (fresh.loadedMapFlag != 0)
-            throw MapEditException("Load the saved map before editing furniture.")
         // Do not reuse a previously loaded map list if this request fails or has an unknown shape.
         val response = session.getMultiMapsList().requireOk("get_multi_maps_list")
         val result = response.result
         val objectResult = (if (result is JsonArray) result.singleOrNull() else result) as? JsonObject
         val maps = objectResult?.get("map_info") as? JsonArray
-        val onlyMap = maps?.singleOrNull() as? JsonObject
-        val mapIndex = (onlyMap?.get("mapFlag") as? JsonPrimitive)?.intOrNull
+            ?: throw MapEditException("Couldn't read the robot's saved maps. Try refreshing.")
+        val floorMaps = parseFloorMapList(maps)
+        _floorMaps.value = floorMaps
+        _floorMapsLoaded.value = true
+        val mapIndex = saveMapIndex(floorMaps, fresh.loadedMapFlag)
         mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
         fetchMap()
         val map = editableMap()
         furnitureMapBlocker(map, mapIndex)?.let { throw MapEditException(it) }
-        return FurnitureSnapshot(map, support)
+        return FurnitureSnapshot(map, support, mapFlag = mapIndex!!)
     }
     /**
      * Map edit kinds (carpet areas, thresholds) this robot answered with unknown_method since the

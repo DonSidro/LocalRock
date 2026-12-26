@@ -16,16 +16,21 @@ internal fun furnitureCorners(map: ParsedMap, item: MapFurniture): List<Offset> 
     item.cornersMm.map { map.mmToCell(it.x, it.y) }
 
 internal enum class FurnitureSymbol {
-    SOFA, DOUBLE_SOFA, ARMCHAIR, CHAISE_LEFT, CHAISE_RIGHT, DINING_SET, BED, WIDE_BED,
+    SOFA, DOUBLE_SOFA, ARMCHAIR, CHAISE_LEFT, CHAISE_RIGHT, DINING_SET, BED, WIDE_BED, BABY_CRIB,
     TV_STAND, SQUARE_TABLE, COFFEE_TABLE, SHOE_RACK, WARDROBE, NIGHTSTAND,
-    LITTER_BOX, COVERED_LITTER_BOX, PET_CAGE, PET_BED, PET_BOWLS, MIRROR, CAT_TOWER, UNKNOWN,
+    LITTER_BOX, COVERED_LITTER_BOX, PET_CAGE, PET_BED, PET_BOWLS, MIRROR, CAT_TOWER,
+    TOILET, DOG_POTTY, SQUAT_TOILET, BATHTUB, STORAGE_CABINET, LEISURE_CHAIR, SWIVEL_CHAIR,
+    LOUNGER, BAR_STOOL, SIDE_TABLE, POTTED_PLANT, WEIGHT_SCALE, FENCE, CLIMBING_FRAME,
+    EXERCISE_EQUIPMENT, FAN, UNKNOWN,
 }
 
-/** All 21 type/subtype pairs were observed in the OEM picker and save commands. */
+/** Furniture type/subtype pairs mapped to top-down plan symbols. */
 internal fun furnitureSymbol(type: Int, subtype: Int): FurnitureSymbol = when (type to subtype) {
     45 to 2 -> FurnitureSymbol.WIDE_BED
     45 to 1 -> FurnitureSymbol.BED
+    45 to 3 -> FurnitureSymbol.BABY_CRIB
     43 to 0 -> FurnitureSymbol.TV_STAND
+    44 to 0 -> FurnitureSymbol.TOILET
     46 to 3 -> FurnitureSymbol.SOFA
     46 to 2 -> FurnitureSymbol.DOUBLE_SOFA
     46 to 1 -> FurnitureSymbol.ARMCHAIR
@@ -44,6 +49,21 @@ internal fun furnitureSymbol(type: Int, subtype: Int): FurnitureSymbol = when (t
     56 to 0 -> FurnitureSymbol.PET_BOWLS
     57 to 0 -> FurnitureSymbol.MIRROR
     58 to 0 -> FurnitureSymbol.CAT_TOWER
+    59 to 0 -> FurnitureSymbol.DOG_POTTY
+    60 to 0 -> FurnitureSymbol.SQUAT_TOILET
+    61 to 0 -> FurnitureSymbol.BATHTUB
+    62 to 0 -> FurnitureSymbol.STORAGE_CABINET
+    63 to 0 -> FurnitureSymbol.LEISURE_CHAIR
+    64 to 0 -> FurnitureSymbol.SWIVEL_CHAIR
+    65 to 0 -> FurnitureSymbol.LOUNGER
+    66 to 0 -> FurnitureSymbol.BAR_STOOL
+    67 to 0 -> FurnitureSymbol.SIDE_TABLE
+    68 to 0 -> FurnitureSymbol.POTTED_PLANT
+    69 to 0 -> FurnitureSymbol.WEIGHT_SCALE
+    70 to 0 -> FurnitureSymbol.FENCE
+    71 to 0 -> FurnitureSymbol.CLIMBING_FRAME
+    72 to 0 -> FurnitureSymbol.EXERCISE_EQUIPMENT
+    73 to 0 -> FurnitureSymbol.FAN
     else -> FurnitureSymbol.UNKNOWN
 }
 
@@ -234,6 +254,109 @@ internal fun drawFurnitureSymbol(
                     .28f to .7f, .13f to .43f, .08f to .3f,
                     .03f to .17f, .13f to .12f, .25f to .12f))
                 oval(.39f,.42f,.87f,.91f); oval(.03f,.02f,.58f,.59f); oval(.79f,.13f,.91f,.26f)
+            }
+            FurnitureSymbol.BABY_CRIB -> {
+                box(.04f, .04f, .96f, .96f, .06f)
+                box(.12f, .12f, .88f, .88f, .04f)
+                box(.22f, .18f, .78f, .36f, .04f)
+                for (i in 1..4) {
+                    val x = .12f + i * .152f
+                    line(x to .04f, x to .12f)
+                    line(x to .88f, x to .96f)
+                }
+            }
+            FurnitureSymbol.TOILET -> {
+                box(.14f, .04f, .86f, .30f, .05f)
+                oval(.18f, .28f, .82f, .96f)
+                oval(.28f, .40f, .72f, .86f)
+            }
+            FurnitureSymbol.DOG_POTTY -> {
+                box(.04f, .04f, .96f, .96f, .08f)
+                box(.12f, .12f, .88f, .88f, .04f)
+                for (i in 1..3) {
+                    val p = .12f + i * .19f
+                    line(p to .14f, p to .86f)
+                    line(.14f to p, .86f to p)
+                }
+            }
+            FurnitureSymbol.SQUAT_TOILET -> {
+                box(.10f, .04f, .90f, .96f, .12f)
+                box(.14f, .24f, .28f, .76f, .04f)
+                box(.72f, .24f, .86f, .76f, .04f)
+                oval(.34f, .18f, .66f, .86f)
+            }
+            FurnitureSymbol.BATHTUB -> {
+                box(.04f, .03f, .96f, .97f, .12f)
+                box(.13f, .11f, .87f, .89f, .16f)
+                oval(.44f, .18f, .56f, .28f)
+            }
+            FurnitureSymbol.STORAGE_CABINET -> {
+                box(.03f, .06f, .97f, .94f, .03f)
+                box(.08f, .12f, .48f, .88f, .01f)
+                box(.52f, .12f, .92f, .88f, .01f)
+            }
+            FurnitureSymbol.LEISURE_CHAIR -> {
+                box(.14f, .10f, .86f, .90f, .12f)
+                box(.14f, .08f, .86f, .30f, .08f)
+                box(.04f, .18f, .16f, .82f, .06f)
+                box(.84f, .18f, .96f, .82f, .06f)
+            }
+            FurnitureSymbol.SWIVEL_CHAIR -> {
+                oval(.14f, .18f, .86f, .90f)
+                box(.20f, .06f, .80f, .26f, .08f)
+                oval(.24f, .28f, .76f, .80f)
+            }
+            FurnitureSymbol.LOUNGER -> {
+                box(.08f, .04f, .92f, .96f, .08f)
+                box(.14f, .08f, .86f, .26f, .05f)
+                line(.10f to .58f, .90f to .58f)
+            }
+            FurnitureSymbol.BAR_STOOL -> {
+                oval(.10f, .10f, .90f, .90f)
+                oval(.22f, .22f, .78f, .78f)
+            }
+            FurnitureSymbol.SIDE_TABLE -> {
+                box(.08f, .08f, .92f, .92f, .18f)
+                box(.18f, .18f, .82f, .82f, .14f)
+            }
+            FurnitureSymbol.POTTED_PLANT -> {
+                oval(.08f, .08f, .92f, .92f)
+                oval(.22f, .22f, .78f, .78f)
+                line(.50f to .24f, .50f to .76f)
+                line(.24f to .50f, .76f to .50f)
+                line(.32f to .32f, .68f to .68f)
+                line(.68f to .32f, .32f to .68f)
+            }
+            FurnitureSymbol.WEIGHT_SCALE -> {
+                box(.06f, .06f, .94f, .94f, .12f)
+                box(.28f, .14f, .72f, .30f, .04f, erase = true)
+                box(.16f, .38f, .44f, .84f, .08f)
+                box(.56f, .38f, .84f, .84f, .08f)
+            }
+            FurnitureSymbol.FENCE -> {
+                box(.02f, .34f, .98f, .66f, .04f)
+                for (x in listOf(.06f, .34f, .62f, .90f)) box(x, .18f, x + .08f, .82f, .03f)
+            }
+            FurnitureSymbol.CLIMBING_FRAME -> {
+                box(.05f, .05f, .95f, .95f, .06f)
+                box(.16f, .16f, .84f, .84f, .03f, erase = true)
+                for (i in 1..3) {
+                    val y = .16f + i * .17f
+                    box(.14f, y - .03f, .86f, y + .03f, .01f)
+                }
+            }
+            FurnitureSymbol.EXERCISE_EQUIPMENT -> {
+                box(.08f, .04f, .92f, .96f, .06f)
+                box(.12f, .06f, .88f, .24f, .05f)
+                box(.18f, .28f, .82f, .90f, .03f)
+            }
+            FurnitureSymbol.FAN -> {
+                oval(.08f, .08f, .92f, .92f)
+                oval(.38f, .38f, .62f, .62f)
+                line(.50f to .12f, .50f to .38f)
+                line(.50f to .62f, .50f to .88f)
+                line(.12f to .50f, .38f to .50f)
+                line(.62f to .50f, .88f to .50f)
             }
             FurnitureSymbol.UNKNOWN -> box(.02f,.02f,.98f,.98f)
         }

@@ -18,6 +18,8 @@ class MapFurnitureTest {
         assertEquals(247, item.type)
         assertEquals(9, item.subtype)
         assertEquals(1, item.displayFlag)
+        assertEquals(10000, item.confidence)
+        assertEquals(173, item.direction)
         assertEquals(record.map { it.toInt() and 255 }, item.rawBytes)
         assertEquals(listOf(16, 39), item.rawBytes.subList(16, 18))
         assertEquals(201, item.rawBytes[21])
@@ -25,12 +27,18 @@ class MapFurnitureTest {
     }
 
     @Test
-    fun display_flag_filters_rendering_without_deleting_records() {
-        val records = (0 until 13).map { furnitureRecord(flag = if (it < 11) 1 else 0) }
+    fun display_flag_shows_ai_and_user_records_while_filtering_higher_flags() {
+        val records = (0 until 13).map {
+            furnitureRecord(flag = when {
+                it < 9 -> 1
+                it < 11 -> 0
+                else -> 2
+            })
+        }
         val map = parseLegacyMap(mapWith(furnitureBlock(records.reduce { a, b -> a + b }, count = 13)))
         assertEquals(13, map.furniture.size)
         assertEquals(11, map.furniture.count { it.isVisible })
-        assertTrue(map.furniture.takeLast(2).all { it.displayFlag == 0 })
+        assertTrue(map.furniture.takeLast(2).all { it.displayFlag == 2 })
         assertTrue(map.noGoZones.isEmpty())
         assertTrue(map.obstacles.isEmpty())
         assertTrue(map.unmodeledRestrictionBlocks.isEmpty())
