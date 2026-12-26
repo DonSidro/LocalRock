@@ -55,12 +55,12 @@ class CameraVoiceCallTest {
         fun count(method: String) = calls.count { it.first == method }
     }
 
-    private class Rig(scope: CoroutineScope) {
+    private class Rig(scope: CoroutineScope, initialVolume: () -> Int? = { null }) {
         val rpc = Rpc()
         val peer = Peer()
         var current: RtcPeer? = peer
         var streaming = true
-        val voice = CameraVoiceCall(rpc, scope, { current }, { "our-preview" }, { streaming }, 500)
+        val voice = CameraVoiceCall(rpc, scope, { current }, { "our-preview" }, { streaming }, 500, initialVolume)
     }
 
     @Test fun denied_permission_never_starts_robot_or_phone_audio() = runTest {
@@ -100,11 +100,23 @@ class CameraVoiceCallTest {
         val requests = r.rpc.calls.size
         r.voice.muteMicrophone(true)
         assertTrue(r.peer.microphoneIsMuted); assertFalse(r.peer.remoteIsMuted)
+        assertEquals(requests, r.rpc.calls.size)
         r.voice.muteRemoteAudio(true)
         assertTrue(r.peer.remoteIsMuted)
+        runCurrent()
+        assertEquals(
+            Json.parseToJsonElement("{\"enable\":false}"),
+            r.rpc.calls.last { it.first == "enable_homesec_voice" }.second,
+        )
         r.voice.muteMicrophone(false)
         assertFalse(r.peer.microphoneIsMuted); assertTrue(r.peer.remoteIsMuted)
-        assertEquals(requests, r.rpc.calls.size)
+        r.voice.muteRemoteAudio(false)
+        assertFalse(r.peer.remoteIsMuted)
+        runCurrent()
+        assertEquals(
+            Json.parseToJsonElement("{\"enable\":true}"),
+            r.rpc.calls.last { it.first == "enable_homesec_voice" }.second,
+        )
         r.voice.stop(); runCurrent()
     }
 
@@ -114,7 +126,21 @@ class CameraVoiceCallTest {
         assertFalse(r.peer.audio); assertFalse(r.voice.active.value)
         runCurrent(); assertTrue(r.voice.busy.value)
         advanceTimeBy(301); runCurrent()
-        assertEquals(1, r.rpc.count("stop_voice_chat")); assertFalse(r.voice.busy.value)
+        assertEquals(1, r.rpc.count("stop_voice_chat"))
+        assertEquals(JsonObject(emptyMap()), r.rpc.calls.single { it.first == "stop_voice_chat" }.second)
+        assertFalse(r.voice.busy.value)
+    }
+
+    @Test fun initial_speaker_volume_is_applied_on_call_start() = runTest {
+        val r = Rig(backgroundScope, initialVolume = { 65 })
+        r.voice.start(); runCurrent()
+        assertTrue(r.voice.active.value)
+        assertEquals(65, r.voice.speakerVolume.value)
+        assertEquals(
+            Json.parseToJsonElement("{\"volume\":65}"),
+            r.rpc.calls.single { it.first == "set_voice_chat_volume" }.second,
+        )
+        r.voice.stop(); runCurrent()
     }
 
     @Test fun cancelling_an_issued_start_waits_then_releases_without_opening_microphone() = runTest {

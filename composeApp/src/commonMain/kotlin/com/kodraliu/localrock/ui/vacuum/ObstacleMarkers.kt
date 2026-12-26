@@ -16,7 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +43,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.shared.vacuum.ObstaclePhotoData
 import com.kodraliu.localrock.shared.vacuum.PhotoBox
+import com.kodraliu.localrock.shared.vacuum.PhotoUnavailableException
+import com.kodraliu.localrock.shared.vacuum.patrolFailureMessage
+import com.kodraliu.localrock.shared.vacuum.rethrowIfScopeCancelled
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.map.ObstacleKind
 import com.kodraliu.localrock.shared.vacuum.map.confidencePercent
@@ -99,11 +104,20 @@ private val OBSTACLE_FILL = Color(0xFF2A7F86)
 internal fun ObstacleSheetContent(obstacle: MapObstacle, loadPhoto: suspend (String) -> ObstaclePhotoData) {
     var photo by remember(obstacle) { mutableStateOf<Pair<ImageBitmap, PhotoBox?>?>(null) }
     var failure by remember(obstacle) { mutableStateOf<String?>(null) }
-    LaunchedEffect(obstacle) {
+    var photoUnavailable by remember(obstacle) { mutableStateOf(false) }
+    var attempt by remember(obstacle) { mutableStateOf(0) }
+    var showBox by remember(obstacle) { mutableStateOf(true) }
+    LaunchedEffect(obstacle, attempt) {
         val id = obstacle.photoId ?: return@LaunchedEffect
+        failure = null
+        photoUnavailable = false
         runCatching { loadPhoto(id).let { it.image.decodeToImageBitmap() to it.box } }
             .onSuccess { photo = it }
-            .onFailure { failure = it.message ?: "The robot didn't send it" }
+            .onFailure {
+                it.rethrowIfScopeCancelled()
+                photoUnavailable = it is PhotoUnavailableException
+                failure = patrolFailureMessage(it)
+            }
     }
     val type = obstacleType(obstacle.type)
     Column(
@@ -144,16 +158,32 @@ internal fun ObstacleSheetContent(obstacle: MapObstacle, loadPhoto: suspend (Str
                         .clip(MaterialTheme.shapes.large)
                         .drawWithContent {
                             drawContent()
-                            if (box != null) drawBoxCorners(box, bitmap.width, bitmap.height, boxColor)
+                            if (box != null && showBox) drawBoxCorners(box, bitmap.width, bitmap.height, boxColor)
                         },
                     contentScale = ContentScale.Fit,
                 )
+                if (box != null) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = { showBox = !showBox },
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text(if (showBox) "Hide box" else "Show box")
+                    }
+                }
             }
-            failure != null -> Text(
-                "Couldn't load the photo: $failure",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
+            failure != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (photoUnavailable) failure!! else "Couldn't load the photo: $failure",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (photoUnavailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                )
+                if (!photoUnavailable) {
+                    OutlinedButton(onClick = { attempt++ }) {
+                        Text("Retry")
+                    }
+                }
+            }
             else -> Box(frame.aspectRatio(4f / 3f).align(Alignment.CenterHorizontally), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
