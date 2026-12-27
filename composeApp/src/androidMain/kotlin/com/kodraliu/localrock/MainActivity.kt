@@ -18,7 +18,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
+        // A recreated activity keeps its view models only across a configuration change. After process
+        // death the robot screens would be restored with no robots loaded and crash, so start afresh:
+        // the launch goes back into the last opened robot by itself.
+        super.onCreate(savedInstanceState.takeIf { lastNonConfigurationInstance != null })
 
         container = (application as LocalRockApp).container
         openRobotFrom(intent)
