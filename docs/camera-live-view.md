@@ -23,6 +23,7 @@ model list. Both entries also require a build with WebRTC enabled.
 | [Qrevo Edge](https://us.roborock.com/pages/roborock-qrevo-edge-series) | `roborock.vacuum.a156` | Video testing opt-in |
 | [Saros 10](https://ca.roborock.com/pages/roborock-saros-10) | `roborock.vacuum.a147` | Video testing opt-in |
 | [Saros 10R](https://support.roborock.com/hc/en-us/articles/43407368729497-Does-Saros-10R-support-obstacle-avoidance-and-video-call-features) | `roborock.vacuum.a144` | Video testing opt-in |
+| [Saros 20](https://global.roborock.com/pages/roborock-saros-20) | `roborock.vacuum.a288` | Video testing opt-in with driving and cleaning controls; video has been seen working on one robot with the local server |
 | [Saros 20 Neo](https://uk.roborock.com/pages/roborock-saros-20-neo) | `roborock.vacuum.a296` | Video testing opt-in; video has been seen working on one robot with the local server. The Qrevo Edge 3 Pro reports the same model ID |
 | Qrevo Curv 2 Flow | `roborock.vacuum.a245` | Video testing opt-in; video has been seen working on one robot with the local server |
 | [Qrevo EdgeT](https://github.com/DonSidro/LocalRock/issues/179) | `roborock.vacuum.a197` | Video testing opt-in, based on a local server report |
@@ -48,7 +49,8 @@ audio calls under the same opt-in. Opening video leaves audio off; tap
 the microphone icon to start a call explicitly. Microphone, robot-audio mute and
 speaker-volume controls are available during the call. Audio behavior can differ
 by model, so report video and audio results separately. Driving, Pin-and-Go,
-docking and cleaning controls are unavailable in their video screen. If a robot
+docking and cleaning controls are unavailable in their video screen, except on
+Saros 20 (`a288`), where the opt-in enables them too. If a robot
 cannot stream while docked, move it off the dock using its normal controls before
 testing. S7 MaxV retains its existing controls and requires no additional checkbox.
 
@@ -91,7 +93,8 @@ Opening the map or returning to the app does not start video automatically.
 
 ## Video and cleaning controls
 
-The robot controls in this section are available on S7 MaxV only.
+The robot controls in this section are available on S7 MaxV, and on Saros 20 (`a288`)
+after the testing opt-in.
 
 - **Pause** and **Resume** control an existing cleaning task while off the dock.
   Room and zone tasks retain their scope. The viewer does not offer Start cleaning;

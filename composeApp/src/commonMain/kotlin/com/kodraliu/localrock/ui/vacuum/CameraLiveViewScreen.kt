@@ -34,7 +34,6 @@ import com.kodraliu.localrock.shared.vacuum.camera.CameraLiveSession
 import com.kodraliu.localrock.shared.vacuum.camera.CameraVideoTest
 import com.kodraliu.localrock.shared.vacuum.camera.CameraVideoQuality
 import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
-import com.kodraliu.localrock.shared.vacuum.camera.CameraModelSupport
 import com.kodraliu.localrock.shared.vacuum.camera.cameraModelSupport
 import com.kodraliu.localrock.shared.webrtc.liveViewSupported
 import com.kodraliu.localrock.ui.MicrophonePermissionHost
@@ -103,7 +102,7 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
             preferredQuality = quality
             dismissKeyboard()
             viewing = true
-            pendingCameraStart = dockedNow && controlsAllowed
+            pendingCameraStart = dockedNow && modelSupport.startsVideoOffDock
             if (!pendingCameraStart) live.start(pin, test, quality)
         }
     }
@@ -200,6 +199,7 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
             if (viewing) {
                 CameraVideoControls(viewModel, peer, motion, state, ready, expanded,
                     controlsAllowed=controlsAllowed,
+                    startsVideoOffDock=modelSupport.startsVideoOffDock,
                     voice=live.voice,
                     onExpand={expanded=it}, onStopVideo={requestExit(false)},
                     onDock={motion.release();exitNavigates=false;dockDialog=true},onRetry={start()},
@@ -221,7 +221,7 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(viewModel.deviceName, style = MaterialTheme.typography.titleMedium)
-                    if (modelSupport == CameraModelSupport.EXPERIMENTAL) {
+                    if (modelSupport.requiresOptIn) {
                         Text("Video and audio testing", style = MaterialTheme.typography.titleMedium)
                         Text("LocalRock video and audio calls have only been tested on S7 MaxV. Enable testing to try them on your robot, and report whether video and audio work on your model.",
                             textAlign = TextAlign.Center)
@@ -238,7 +238,8 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
                             Spacer(Modifier.width(8.dp))
                             Text("Enable video and audio testing for this robot")
                         }
-                        Text("Testing enables video viewing and audio calls. Driving and cleaning controls are unavailable on this model.",
+                        Text(if (controlsAllowed) "Testing enables video viewing, audio calls, and driving and cleaning controls."
+                            else "Testing enables video viewing and audio calls. Driving and cleaning controls are unavailable on this model.",
                             style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                         TextButton(onClick = { uriHandler.openUri("https://github.com/DonSidro/LocalRock/pull/95") }) {
                             Text("Report your result", color = Color.White)
@@ -246,7 +247,7 @@ fun CameraLiveViewScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
                         if (!testingEnabled) Text("Check the box above to enter your camera PIN or pattern.", textAlign = TextAlign.Center)
                     }
                     if (canConnect) {
-                        Text(if (controlsAllowed) "While docked, open video, choose a spot on the map, and tap Go to move the robot."
+                        Text(if (modelSupport.startsVideoOffDock) "While docked, open video, choose a spot on the map, and tap Go to move the robot."
                             else "If your robot cannot stream while docked, move it off the dock using its normal controls before testing.", textAlign = TextAlign.Center)
                         if (controlsAllowed) CameraCleaningButton(viewModel, motion)
                         motionError?.let { Text(it, color = Color.Yellow, textAlign = TextAlign.Center) }

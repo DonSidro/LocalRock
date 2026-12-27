@@ -54,6 +54,7 @@ internal fun CameraVideoControls(
     viewModel: VacuumViewModel, peer: RtcPeer?, motion: CameraMotionController,
     state: CameraLiveSession.State, ready: Boolean, expanded: Boolean,
     controlsAllowed: Boolean,
+    startsVideoOffDock: Boolean,
     voice: CameraVoiceCall,
     onExpand: (Boolean) -> Unit, onStopVideo: () -> Unit, onDock: () -> Unit,
     onRetry: () -> Unit, quality: CameraVideoQuality, qualityEnabled: Boolean, qualityError: String?,
@@ -185,7 +186,7 @@ internal fun CameraVideoControls(
         // Keep one native renderer composition site through expansion, rotation and map changes.
         Box(videoModifier.background(Color.Black).clipToBounds()) {
             peer?.let { currentPeer -> key(currentPeer) { RtcVideoView(currentPeer,Modifier.fillMaxSize(),fill=wide && fillVideo) } }
-            if (docked && controlsAllowed) {
+            if (docked && startsVideoOffDock) {
                 Text("Robot docked. Choose a spot on the map and tap Go to move it and start video.",
                     Modifier.align(Alignment.Center).padding(horizontal=32.dp,vertical=72.dp),
                     color=Color.White,textAlign=TextAlign.Center)
