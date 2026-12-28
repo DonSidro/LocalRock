@@ -162,6 +162,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    // Robolectric tests of the launcher shortcuts need the app's strings and drawables.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 val generateTestFixtures = tasks.register("generateTestFixtures") {

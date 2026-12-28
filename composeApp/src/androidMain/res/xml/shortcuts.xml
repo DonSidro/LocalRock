@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press shortcuts on the launcher icon. Each one runs a single command without opening the
+     app; QuickActionShortcutsTest checks that every link here is one QuickActionLink accepts. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:targetApi="25">
+    <shortcut
+        android:shortcutId="quick_start"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_start"
+        android:shortcutShortLabel="@string/shortcut_start_short"
+        android:shortcutLongLabel="@string/shortcut_start_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="localrock://quick?do=start"
+            android:targetPackage="com.kodraliu.localrock"
+            android:targetClass="com.kodraliu.localrock.QuickActionActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_pause"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_pause"
+        android:shortcutShortLabel="@string/shortcut_pause_short"
+        android:shortcutLongLabel="@string/shortcut_pause_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="localrock://quick?do=pause"
+            android:targetPackage="com.kodraliu.localrock"
+            android:targetClass="com.kodraliu.localrock.QuickActionActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_dock"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_dock"
+        android:shortcutShortLabel="@string/shortcut_dock_short"
+        android:shortcutLongLabel="@string/shortcut_dock_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="localrock://quick?do=dock"
+            android:targetPackage="com.kodraliu.localrock"
+            android:targetClass="com.kodraliu.localrock.QuickActionActivity" />
+    </shortcut>
+</shortcuts>
