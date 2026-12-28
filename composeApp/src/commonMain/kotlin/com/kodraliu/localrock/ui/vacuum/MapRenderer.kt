@@ -581,14 +581,14 @@ private inline fun upright(canvas: Canvas, map: ParsedMap, point: ParsedMapPoint
 /**
  * The route and the two markers, drawn straight to the screen so they stay sharp at any zoom; [scale] is layer pixels per cell.
  */
-internal fun DrawScope.drawRouteAndMarkers(map: ParsedMap, view: MapView, scale: Int, dark: Boolean, faintRoute: Boolean = false) {
+internal fun DrawScope.drawRouteAndMarkers(map: ParsedMap, view: MapView, scale: Int, dark: Boolean, faintRoute: Boolean = false, showPath: Boolean = true) {
     val palette = if (dark) DarkPalette else LightPalette
     withTransform({
         // The same matrix as the floor, so the route lies on the rooms it ran over at any heading and tilt.
         transform(view.layerMatrix(0f))
         scale(scale.toFloat(), scale.toFloat(), Offset.Zero)
     }) {
-        if (map.pathMm.size >= 2) drawPath(drawContext.canvas, map, palette, faint = faintRoute)
+        if (showPath && map.pathMm.size >= 2) drawPath(drawContext.canvas, map, palette, faint = faintRoute)
         drawMarkers(drawContext.canvas, map, palette, view.yawDegrees, view.squash)
     }
 }
