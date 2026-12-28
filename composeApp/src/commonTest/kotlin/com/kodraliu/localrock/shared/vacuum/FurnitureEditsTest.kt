@@ -10,25 +10,37 @@ import kotlin.test.*
 
 /** Synthetic rooms/coordinates only. Wire structure and catalog codes follow the observed contract. */
 class FurnitureEditsTest {
-    private fun placement(key: Int, type: Int = 48, subtype: Int = 2, x: Int = 4000, y: Int = 4000): FurniturePlacement =
-        newFurniture(-1, requireNotNull(furnitureKind(type, subtype)), x, y).copy(key = key)
+    private fun placement(
+        key: Int,
+        type: Int = 48,
+        subtype: Int = 2,
+        x: Int = 4000,
+        y: Int = 4000,
+        direction: Int = 173,
+    ): FurniturePlacement =
+        newFurniture(-1, requireNotNull(furnitureKind(type, subtype)), x, y).copy(key = key, direction = direction)
 
-    private fun record(item: FurniturePlacement, id: Int = item.key, flag: Int = 1): MapFurniture = MapFurniture(
+    private fun record(item: FurniturePlacement, id: Int = item.key, flag: Int = 1, direction: Int = item.direction): MapFurniture = MapFurniture(
         item.corners.flatMap { p -> listOf(p.x and 255, p.x ushr 8, p.y and 255, p.y ushr 8) } +
-            listOf(17, 39, item.type, item.subtype, flag, id, 173),
+            listOf(17, 39, item.type, item.subtype, flag, id, direction),
     )
     private fun map(vararg items: MapFurniture): ParsedMap {
         val header = MutableList(12) { 0 }.also { it[0] = 25; it[2] = 12; it[8] = items.size }
         return ParsedMap(100, 100, ByteArray(10000) { 128.toByte() }, emptyList(), .05f,
             format = MapFormat.LEGACY, furnitureBlocks = listOf(MapFurnitureBlock(header, items.flatMap { it.rawBytes })))
     }
-    private fun snapshot(vararg items: MapFurniture) = FurnitureSnapshot(map(*items), FurnitureSupport.SUPPORTED)
+    private fun snapshot(vararg items: MapFurniture, mapFlag: Int = 0) =
+        FurnitureSnapshot(map(*items), FurnitureSupport.SUPPORTED, mapFlag = mapFlag)
     private fun ok() = V1Response(1, JsonArray(listOf(JsonPrimitive("ok"))), null)
 
-    @Test fun catalog_has_all_21_distinct_observed_choices() {
-        val codes = listOf(45 to 2, 45 to 1, 43 to 0, 46 to 3, 46 to 2, 46 to 1, 46 to 4, 46 to 5,
+    @Test fun catalog_has_all_38_distinct_observed_choices() {
+        val codes = listOf(
+            45 to 2, 45 to 1, 43 to 0, 46 to 3, 46 to 2, 46 to 1, 46 to 4, 46 to 5,
             47 to 0, 48 to 2, 48 to 1, 49 to 0, 51 to 0, 50 to 0, 52 to 0, 53 to 0, 54 to 0,
-            55 to 0, 56 to 0, 57 to 0, 58 to 0)
+            55 to 0, 56 to 0, 57 to 0, 58 to 0,
+            45 to 3, 44 to 0, 59 to 0, 60 to 0, 61 to 0, 62 to 0, 63 to 0, 64 to 0,
+            65 to 0, 66 to 0, 67 to 0, 68 to 0, 69 to 0, 70 to 0, 71 to 0, 72 to 0, 73 to 0,
+        )
         assertEquals(codes, FURNITURE_CATALOG.map { it.type to it.subtype })
         FURNITURE_CATALOG.forEach { assertTrue(validFurniturePlacement(newFurniture(-1, it, 20000, 20000))) }
     }
@@ -51,36 +63,52 @@ class FurnitureEditsTest {
         assertFalse(validFurniturePlacement(original.copy(corners = original.corners.reversed().take(3))))
     }
 
-    @Test fun operations_use_stable_ids_and_only_the_changed_records() {
+    @Test fun operations_use_stable_ids_preserve_direction_and_support_multi_floor() {
         val one = record(placement(1))
-        val seven = record(placement(7, x = 7000))
-        val hidden = record(placement(13, 46, 1), flag = 0)
+        val seven = record(placement(7, x = 7000, direction = 173))
+        val hidden = record(placement(13, 46, 1), flag = 2)
         val unknown = record(placement(19).copy(type = 247, subtype = 9))
-        val before = snapshot(one, seven, hidden, unknown)
-        val changed = placement(7, x = 7000).moved(100, -50)
-        val added = placement(-1, 56, 0, 9000, 9000)
+        val before = snapshot(one, seven, hidden, unknown, mapFlag = 2)
+        val changed = placement(7, x = 7000, direction = 173).moved(100, -50)
+        val added = newFurniture(-1, requireNotNull(furnitureKind(56, 0)), 9000, 9000)
         val plan = furnitureEditPlan(before, listOf(changed, added))
         val data = plan.params()["data"]!!.jsonArray
         assertEquals(3, data.size)
-        assertEquals(Json.parseToJsonElement("[1,7,6350,4700,7850,4700,7850,3200,6350,3200,48,2,1]"), data[0])
+        assertEquals(Json.parseToJsonElement("[1,7,6350,4700,7850,4700,7850,3200,6350,3200,48,2,173]"), data[0])
         assertEquals(-1, data[1].jsonArray[1].jsonPrimitive.int)
+        assertEquals(1, data[1].jsonArray.last().jsonPrimitive.int)
         assertEquals(Json.parseToJsonElement("[0,1]"), data[2])
         assertEquals(setOf("data", "map_flag"), plan.params().keys)
-        assertEquals(JsonPrimitive(0), plan.params()["map_flag"])
+        assertEquals(JsonPrimitive(2), plan.params()["map_flag"])
         assertEquals(listOf(1, 7), before.placements.map { it.key })
         assertEquals(listOf(hidden.rawBytes, unknown.rawBytes), before.map.furniture.takeLast(2).map { it.rawBytes })
     }
 
+    @Test fun ai_recognized_furniture_flag_0_is_editable_and_confirms_when_promoted_to_flag_1() {
+        val aiSofa = record(placement(5, type = 46, subtype = 2, direction = 3), flag = 0, direction = 3)
+        val before = snapshot(aiSofa, mapFlag = 1)
+        assertEquals(listOf(5), before.placements.map { it.key })
+        assertEquals(3, before.placements.single().direction)
+        val moved = before.placements.single().moved(150, 0)
+        val plan = furnitureEditPlan(before, listOf(moved))
+        assertEquals(JsonPrimitive(1), plan.params()["map_flag"])
+        assertEquals(3, plan.params()["data"]!!.jsonArray[0].jsonArray.last().jsonPrimitive.int)
+        // Robot flips byte 20 (edited) from 0 -> 1 on readback while keeping direction = 3.
+        val after = map(record(moved, id = 5, flag = 1, direction = 3))
+        assertTrue(furnitureEditsConfirmed(plan, after))
+    }
+
     @Test fun unknown_hidden_duplicate_and_forged_targets_cannot_be_edited() {
         val item = record(placement(7))
-        val hidden = record(placement(9), flag = 0)
+        val hidden = record(placement(9), flag = 2)
         val base = snapshot(item, hidden)
         assertFailsWith<MapEditException> { furnitureEditPlan(base, listOf(placement(7), placement(9))) }
         assertFailsWith<MapEditException> { furnitureEditPlan(base, listOf(placement(6))) }
         assertFailsWith<MapEditException> { furnitureEditPlan(base, listOf(placement(7, 45, 1))) }
         assertFailsWith<MapEditException> { furnitureEditPlan(base, listOf(placement(7), placement(7))) }
         assertNotNull(furnitureMapBlocker(map(item, item), 0))
-        assertNotNull(furnitureMapBlocker(map(item), 1))
+        assertNull(furnitureMapBlocker(map(item), 1))
+        assertNull(furnitureMapBlocker(map(item), 3))
         assertNotNull(furnitureMapBlocker(map(item), null))
         assertNotNull(furnitureMapBlocker(map(item).copy(format = MapFormat.B01), 0))
         assertNotNull(furnitureMapBlocker(map(item).copy(furnitureBlocks = listOf(MapFurnitureBlock(List(8) { 0 }, item.rawBytes))), 0))
@@ -89,11 +117,11 @@ class FurnitureEditsTest {
     @Test fun readback_checks_add_delete_update_and_preserves_hidden_and_unknown_bytes() {
         val old = record(placement(7))
         val removed = record(placement(3, 43, 0))
-        val hidden = record(placement(13), flag = 0)
+        val hidden = record(placement(13), flag = 2)
         val unknown = record(placement(19).copy(type = 247, subtype = 9))
         val before = snapshot(old, removed, hidden, unknown)
         val edited = placement(7).rotated(30.0)
-        val added = placement(-1, 58, 0, 9000, 9000)
+        val added = newFurniture(-1, requireNotNull(furnitureKind(58, 0)), 9000, 9000)
         val plan = furnitureEditPlan(before, listOf(edited, added))
         val after = map(record(added, id = 3), unknown, record(edited), hidden)
         assertTrue(furnitureEditsConfirmed(plan, after)) // Assigned ID may reuse a deleted ID.
@@ -180,14 +208,14 @@ class FurnitureEditsTest {
     @Test fun ambiguous_save_and_cancellation_close_the_session_without_repeating_the_write() = runTest {
         for (failure in listOf<Throwable>(IllegalStateException("timeout"), CancellationException("cancel"))) {
             val base = snapshot(record(placement(7))); val calls = mutableListOf<String>()
-            try {
+            val thrown = assertFailsWith<Throwable> {
                 commitFurnitureEdits(base, listOf(placement(7).moved(100, 0)), { base }, { method, _ ->
                     calls += method
                     if (method == "save_furnitures") throw failure
                     ok()
                 })
-                fail("Expected the save failure")
-            } catch (e: Throwable) { assertSame(failure, e) }
+            }
+            assertSame(failure, thrown)
             assertEquals(listOf("start_edit_map", "save_furnitures", "end_edit_map"), calls)
         }
     }

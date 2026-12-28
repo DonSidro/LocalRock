@@ -87,17 +87,21 @@ class FurnitureRenderingTest {
 
     @Test fun renderAllCatalogSymbolsForVisualReview() {
         val output = File("build/furniture-preview").apply { mkdirs() }
-        val ratios = listOf(1f, .5f, 4.5f, 2.7f, 2.1f, 1.4f, 1.7f, 1.7f, 1.3f,
+        val baseRatios = listOf(1f, .5f, 4.5f, 2.7f, 2.1f, 1.4f, 1.7f, 1.7f, 1.3f,
             1.1f, 2.2f, 2.4f, 2.5f, 1f, 2f, 1.7f, 1.7f, 1.8f, 2.1f, 2.2f, 1.2f)
+        val rows = (FURNITURE_CATALOG.size + 2) / 3
         for ((name, background) in listOf("black" to AndroidColor.BLACK, "colored" to blue)) {
-            for (row in 0 until 7) {
+            for (row in 0 until rows) {
                 val bitmap = Bitmap.createBitmap(720, 210, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(background)
                 val canvas = Canvas(bitmap.asImageBitmap())
                 for (column in 0 until 3) {
                     val index = row * 3 + column
+                    if (index >= FURNITURE_CATALOG.size) break
                     val kind = FURNITURE_CATALOG[index]
-                    val ratio = ratios[index]
+                    val ratio = baseRatios.getOrElse(index) {
+                        (kind.widthMm.toFloat() / kind.depthMm.toFloat()).coerceIn(0.45f, 4.5f)
+                    }
                     val w = minOf(210f, 162f * ratio)
                     val h = w / ratio
                     val x = column * 240 + (240 - w) / 2
@@ -115,9 +119,10 @@ class FurnitureRenderingTest {
 
     // Review the same 64dp catalog and 48dp Items artwork on the actual theme surfaces.
     private fun renderCatalogPreviews(output: File) {
+        val rows = (FURNITURE_CATALOG.size + 2) / 3
         for (dark in listOf(false, true)) for (previewSize in listOf(64, 48)) {
             val scheme = if (dark) VacDarkColorScheme else VacLightColorScheme
-            val bitmap = Bitmap.createBitmap(336, 840, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(336, rows * 120, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(scheme.surface.toArgb())
             val canvas = Canvas(bitmap.asImageBitmap())
             val native = android.graphics.Canvas(bitmap)
@@ -132,12 +137,17 @@ class FurnitureRenderingTest {
                 val left = (index % 3) * 112f
                 val top = (index / 3) * 120f
                 native.drawRoundRect(left + 4, top + 4, left + 108, top + 116, 16f, 16f, card)
-                val artwork = assertNotNull(furniturePreviewArtwork(kind.type, kind.subtype), kind.label)
-                val source = File("src/commonMain/composeResources/drawable", artwork.fileName)
-                val image = assertNotNull(BitmapFactory.decodeFile(source.path), source.path).asImageBitmap()
                 val x = left + (112 - previewSize) / 2f
                 val y = top + 8 + (64 - previewSize) / 2f
-                drawFurniturePreviewImage(canvas, image, Rect(x, y, x + previewSize, y + previewSize), 3f)
+                val bounds = Rect(x, y, x + previewSize, y + previewSize)
+                val artwork = furniturePreviewArtwork(kind.type, kind.subtype)
+                if (artwork != null) {
+                    val source = File("src/commonMain/composeResources/drawable", artwork.fileName)
+                    val image = assertNotNull(BitmapFactory.decodeFile(source.path), source.path).asImageBitmap()
+                    drawFurniturePreviewImage(canvas, image, bounds, 3f)
+                } else {
+                    drawFurniturePlanPreview(canvas, kind, bounds, 3f)
+                }
                 val words = kind.label.split(" ")
                 val lines = if (label.measureText(kind.label) <= 96f) listOf(kind.label)
                     else listOf(words.dropLast(1).joinToString(" "), words.last())
@@ -145,7 +155,7 @@ class FurnitureRenderingTest {
             }
             val theme = if (dark) "dark" else "light"
             // Keep each native preview small enough for the CI check output field.
-            for (row in 0 until 7) {
+            for (row in 0 until rows) {
                 val preview = Bitmap.createBitmap(bitmap, 0, row * 120, 336, 120)
                 File(output, "catalog-$theme-$previewSize-row-$row.png").outputStream().use {
                     preview.compress(Bitmap.CompressFormat.PNG, 100, it)

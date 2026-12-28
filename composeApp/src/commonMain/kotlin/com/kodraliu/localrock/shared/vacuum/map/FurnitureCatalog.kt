@@ -26,6 +26,23 @@ val FURNITURE_CATALOG: List<FurnitureKind> = listOf(
     FurnitureKind(56, 0, "Pet bowls", 300, 150),
     FurnitureKind(57, 0, "Floor mirror", 400, 300),
     FurnitureKind(58, 0, "Cat tower", 400, 400),
+    FurnitureKind(45, 3, "Baby crib", 800, 1400),
+    FurnitureKind(44, 0, "Toilet", 450, 700),
+    FurnitureKind(59, 0, "Dog potty", 500, 650),
+    FurnitureKind(60, 0, "Squat toilet", 500, 900),
+    FurnitureKind(61, 0, "Bathtub", 800, 1600),
+    FurnitureKind(62, 0, "Storage cabinet", 1000, 450),
+    FurnitureKind(63, 0, "Leisure chair", 800, 800),
+    FurnitureKind(64, 0, "Swivel chair", 650, 650),
+    FurnitureKind(65, 0, "Lounger", 800, 1700),
+    FurnitureKind(66, 0, "Bar stool", 450, 450),
+    FurnitureKind(67, 0, "Side table", 500, 500),
+    FurnitureKind(68, 0, "Potted plant", 450, 450),
+    FurnitureKind(69, 0, "Weight scale", 350, 350),
+    FurnitureKind(70, 0, "Fence", 1200, 200),
+    FurnitureKind(71, 0, "Climbing frame", 900, 900),
+    FurnitureKind(72, 0, "Exercise equipment", 800, 1500),
+    FurnitureKind(73, 0, "Fan", 400, 400),
 )
 
 fun furnitureKind(type: Int, subtype: Int): FurnitureKind? =

@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.ui.vacuum
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -9,6 +10,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.kodraliu.localrock.resources.*
+import com.kodraliu.localrock.shared.vacuum.map.FurnitureKind
 import org.jetbrains.compose.resources.DrawableResource
 import kotlin.math.roundToInt
 
@@ -72,5 +74,43 @@ internal fun drawFurniturePreviewImage(
         ),
         dstSize = IntSize(width, height),
         paint = Paint().apply { filterQuality = FilterQuality.High },
+    )
+}
+
+/** Plan-view fallback preview card for catalog items without a bundled PNG illustration. */
+internal fun drawFurniturePlanPreview(
+    canvas: Canvas,
+    kind: FurnitureKind,
+    bounds: Rect,
+    padding: Float,
+) {
+    val availableWidth = bounds.width - padding * 2
+    val availableHeight = bounds.height - padding * 2
+    if (availableWidth <= 0f || availableHeight <= 0f) return
+    val background = Paint().apply { color = Color(0xFF1F2B34); isAntiAlias = true }
+    val radius = minOf(bounds.width, bounds.height) * .125f
+    canvas.drawRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom, radius, radius, background)
+    val inset = padding * 2f
+    val innerW = (bounds.width - inset * 2).coerceAtLeast(4f)
+    val innerH = (bounds.height - inset * 2).coerceAtLeast(4f)
+    val ratio = (kind.widthMm.toFloat() / kind.depthMm.toFloat()).coerceIn(0.45f, 2.5f)
+    val drawW: Float
+    val drawH: Float
+    if (innerW / innerH >= ratio) {
+        drawH = innerH
+        drawW = innerH * ratio
+    } else {
+        drawW = innerW
+        drawH = innerW / ratio
+    }
+    val l = bounds.left + (bounds.width - drawW) / 2f
+    val t = bounds.top + (bounds.height - drawH) / 2f
+    drawFurnitureSymbol(
+        canvas = canvas,
+        corners = listOf(Offset(l, t), Offset(l + drawW, t), Offset(l + drawW, t + drawH), Offset(l, t + drawH)),
+        type = kind.type,
+        subtype = kind.subtype,
+        dark = true,
+        strokeWidth = 0.9f,
     )
 }
