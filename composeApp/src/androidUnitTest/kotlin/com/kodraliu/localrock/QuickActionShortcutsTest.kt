@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import org.robolectric.shadows.ShadowToast
 import org.w3c.dom.Element
 import java.io.File
@@ -28,6 +29,8 @@ import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+// Conscrypt would stay installed for the whole test run and break the RSA keys of other tests.
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class QuickActionShortcutsTest {
 
     private val context get() = RuntimeEnvironment.getApplication() as LocalRockApp
