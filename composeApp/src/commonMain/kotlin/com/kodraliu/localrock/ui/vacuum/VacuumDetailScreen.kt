@@ -1,131 +1,21 @@
 package com.kodraliu.localrock.ui.vacuum
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.BatteryUnknown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Air
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Battery1Bar
-import androidx.compose.material.icons.filled.Battery2Bar
-import androidx.compose.material.icons.filled.Battery3Bar
-import androidx.compose.material.icons.filled.Battery4Bar
-import androidx.compose.material.icons.filled.Battery5Bar
-import androidx.compose.material.icons.filled.Battery6Bar
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Dock
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Gamepad
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.RotateRight
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WaterDrop
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SecondaryTabRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -134,76 +24,42 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.toSize
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.*
+import com.kodraliu.localrock.shared.http.currentEpochSeconds
+import com.kodraliu.localrock.shared.model.Scene
+import com.kodraliu.localrock.shared.notify.CLEANING_STATES
+import com.kodraliu.localrock.shared.notify.platformRobotNotifier
+import com.kodraliu.localrock.shared.notify.postPetFoundNotification
+import com.kodraliu.localrock.shared.vacuum.*
+import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
+import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
+import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
+import com.kodraliu.localrock.shared.webrtc.liveViewSupported
+import com.kodraliu.localrock.ui.AppColors
+import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
+import kotlinx.coroutines.delay
+import kotlinx.datetime.Instant
+import org.jetbrains.compose.resources.decodeToImageBitmap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
-import kotlin.math.sqrt
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.kodraliu.localrock.shared.vacuum.camera.experimentalCameraSupported
-import com.kodraliu.localrock.shared.webrtc.liveViewSupported
-import androidx.compose.material.icons.filled.Videocam
-import com.kodraliu.localrock.shared.model.Scene
-import com.kodraliu.localrock.shared.notify.CLEANING_STATES
-import com.kodraliu.localrock.shared.vacuum.CleanProgress
-import com.kodraliu.localrock.shared.vacuum.DockCapabilities
-import com.kodraliu.localrock.shared.http.currentEpochSeconds
-import kotlinx.datetime.Instant
-import com.kodraliu.localrock.shared.vacuum.DockErrorCodes
-import com.kodraliu.localrock.shared.vacuum.DockSettings
-import com.kodraliu.localrock.shared.vacuum.FloorMap
-import com.kodraliu.localrock.shared.vacuum.LocalGallerySaver
-import com.kodraliu.localrock.shared.vacuum.MopRoute
-import com.kodraliu.localrock.shared.vacuum.RoomCleanMode
-import com.kodraliu.localrock.shared.vacuum.SWITCH_MAP_MODE_SMART
-import com.kodraliu.localrock.shared.vacuum.VacuumErrorCodes
-import com.kodraliu.localrock.shared.vacuum.VacuumFanPower
-import com.kodraliu.localrock.shared.vacuum.VacuumRepository
-import com.kodraliu.localrock.shared.vacuum.VacuumStateCodes
-import com.kodraliu.localrock.shared.vacuum.VacuumStatus
-import com.kodraliu.localrock.shared.vacuum.WaterBoxMode
-import com.kodraliu.localrock.shared.vacuum.isCustomizeModeSet
-import com.kodraliu.localrock.shared.vacuum.isSmartModeSet
-import com.kodraliu.localrock.shared.vacuum.mapNameBlocker
-import com.kodraliu.localrock.shared.vacuum.roomCleanModesFor
-import com.kodraliu.localrock.shared.vacuum.washFrequencyLabel
-import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
-import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
-import com.kodraliu.localrock.shared.notify.platformRobotNotifier
-import com.kodraliu.localrock.shared.notify.postPetFoundNotification
-import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
-import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
-import org.jetbrains.compose.resources.decodeToImageBitmap
-import com.kodraliu.localrock.shared.vacuum.modelSubtitle
-import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
-import com.kodraliu.localrock.ui.AppColors
-import com.kodraliu.localrock.ui.adaptive.LocalWindowLayout
-import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.delay
 
 
 private val FAN_OPTIONS = listOf(
@@ -220,11 +76,11 @@ private val VACUUM_ONLY_FAN_OPTIONS = FAN_OPTIONS + (VacuumFanPower.MAX_PLUS to 
 private val ROOM_FAN_OPTIONS = listOf(VacuumFanPower.OFF to "Off") + FAN_OPTIONS
 private val ROOM_VACUUM_ONLY_FAN_OPTIONS = listOf(VacuumFanPower.OFF to "Off") + VACUUM_ONLY_FAN_OPTIONS
 
-internal fun fanOptionsForTab(selectedTab: Int): List<Pair<Int, String>> =
-    if (selectedTab == 2) VACUUM_ONLY_FAN_OPTIONS else FAN_OPTIONS
+internal fun fanOptionsForTab(selectedTab: Int, supportsMaxPlus: Boolean): List<Pair<Int, String>> =
+    if (selectedTab == 2 && supportsMaxPlus) VACUUM_ONLY_FAN_OPTIONS else FAN_OPTIONS
 
-internal fun roomFanOptionsForWater(waterBoxMode: Int): List<Pair<Int, String>> =
-    if (waterBoxMode == WaterBoxMode.OFF) ROOM_VACUUM_ONLY_FAN_OPTIONS else ROOM_FAN_OPTIONS
+internal fun roomFanOptionsForWater(waterBoxMode: Int, supportsMaxPlus: Boolean): List<Pair<Int, String>> =
+    if (waterBoxMode == WaterBoxMode.OFF && supportsMaxPlus) ROOM_VACUUM_ONLY_FAN_OPTIONS else ROOM_FAN_OPTIONS
 
 /**
  * Suction to send when switching to manual tab [mode] (0 Vac & Mop, 1 Mop, 2 Vacuum, 3 Vac → Mop).
@@ -593,6 +449,7 @@ fun VacuumDetailScreen(
                     supportsVacuumThenMop = supportsVacuumThenMop,
                     supportsCleanEfficiency = supportsCleanEfficiency,
                     supportsDeepRoute = viewModel.supportsDeepRoute,
+                    supportsMaxPlus = viewModel.supportsMaxPlus,
                     rooms = parsedMap?.rooms ?: emptyList(),
                     roomCleanModes = roomCleanModes,
                     roomModesLoaded = roomModesLoaded,
@@ -1887,6 +1744,7 @@ private fun CleaningModeSheetContent(
     supportsVacuumThenMop: Boolean,
     supportsCleanEfficiency: Boolean,
     supportsDeepRoute: Boolean,
+    supportsMaxPlus: Boolean,
     rooms: List<ParsedMapRoom>,
     roomCleanModes: List<RoomCleanMode>,
     roomModesLoaded: Boolean?,
@@ -1944,7 +1802,7 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, onSaveRoomModes)
+                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, supportsMaxPlus, onSaveRoomModes)
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1984,7 +1842,7 @@ private fun CleaningModeSheetContent(
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                     val suction = @Composable {
-                        val options = fanOptionsForTab(selectedTab)
+                        val options = fanOptionsForTab(selectedTab, supportsMaxPlus)
                         ModeOptionSelector(
                             "Suction power",
                             options.map { it.second },
@@ -2042,6 +1900,7 @@ private fun RoomCleanModesEditor(
     stored: List<RoomCleanMode>,
     busy: Boolean,
     supportsDeepRoute: Boolean,
+    supportsMaxPlus: Boolean,
     onSave: (List<RoomCleanMode>) -> Unit,
 ) {
     val routeOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
@@ -2081,7 +1940,7 @@ private fun RoomCleanModesEditor(
                 }
                 if (open) {
                     Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        val fanOptions = roomFanOptionsForWater(mode.waterBoxMode)
+                        val fanOptions = roomFanOptionsForWater(mode.waterBoxMode, supportsMaxPlus)
                         ModeOptionSelector("Suction power", fanOptions.map { it.second }, fanOptions.indexOfFirst { it.first == mode.fanPower }, !busy) {
                             val fan = fanOptions[it].first
                             // A room with neither suction nor water would not be cleaned at all.

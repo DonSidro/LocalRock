@@ -36,6 +36,7 @@ import com.kodraliu.localrock.shared.vacuum.isDeepRouteSupported
 import com.kodraliu.localrock.shared.vacuum.isMatterSupported
 import com.kodraliu.localrock.shared.vacuum.isPetSearchSupported
 import com.kodraliu.localrock.shared.vacuum.isFastRouteSupported
+import com.kodraliu.localrock.shared.vacuum.isMaxPlusSupported
 import com.kodraliu.localrock.shared.vacuum.isSmartPlanSupported
 import com.kodraliu.localrock.shared.vacuum.isWaterSlideSupported
 import com.kodraliu.localrock.shared.vacuum.newFeatureBit
@@ -120,6 +121,8 @@ class VacuumViewModel(
         .map { newFeatureBit(it, 108) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, newFeatureBit(serverFeatureSet, 108))
     val supportsDeepRoute: Boolean = isDeepRouteSupported(modelName)
+
+    val supportsMaxPlus: Boolean = isMaxPlusSupported(modelName)
 
     // The robot's own answer wins; the server's record is the fallback until it has replied.
     val supportsSmartPlan: StateFlow<Boolean> = repository.robotFeatureSet

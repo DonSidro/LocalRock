@@ -18,9 +18,10 @@ class CleaningModeOptionsTest {
 
     @Test
     fun max_plus_is_only_offered_in_vacuum_only_manual_tab() {
-        assertTrue((VacuumFanPower.MAX_PLUS to "MAX+") in fanOptionsForTab(2))
-        assertFalse(fanOptionsForTab(0).any { it.first == VacuumFanPower.MAX_PLUS })
-        assertFalse(fanOptionsForTab(3).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertTrue((VacuumFanPower.MAX_PLUS to "MAX+") in fanOptionsForTab(2, supportsMaxPlus = true))
+        assertFalse(fanOptionsForTab(2, supportsMaxPlus = false).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertFalse(fanOptionsForTab(0, supportsMaxPlus = true).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertFalse(fanOptionsForTab(3, supportsMaxPlus = true).any { it.first == VacuumFanPower.MAX_PLUS })
     }
 
     @Test
@@ -38,10 +39,11 @@ class CleaningModeOptionsTest {
 
     @Test
     fun per_room_offers_max_plus_only_when_water_is_off() {
-        assertTrue((VacuumFanPower.MAX_PLUS to "MAX+") in roomFanOptionsForWater(WaterBoxMode.OFF))
-        assertFalse(roomFanOptionsForWater(WaterBoxMode.LOW).any { it.first == VacuumFanPower.MAX_PLUS })
-        assertFalse(roomFanOptionsForWater(WaterBoxMode.MEDIUM).any { it.first == VacuumFanPower.MAX_PLUS })
-        assertFalse(roomFanOptionsForWater(WaterBoxMode.HIGH).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertTrue((VacuumFanPower.MAX_PLUS to "MAX+") in roomFanOptionsForWater(WaterBoxMode.OFF, supportsMaxPlus = true))
+        assertFalse(roomFanOptionsForWater(WaterBoxMode.OFF, supportsMaxPlus = false).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertFalse(roomFanOptionsForWater(WaterBoxMode.LOW, supportsMaxPlus = true).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertFalse(roomFanOptionsForWater(WaterBoxMode.MEDIUM, supportsMaxPlus = true).any { it.first == VacuumFanPower.MAX_PLUS })
+        assertFalse(roomFanOptionsForWater(WaterBoxMode.HIGH, supportsMaxPlus = true).any { it.first == VacuumFanPower.MAX_PLUS })
     }
 
     @Test

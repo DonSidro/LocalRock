@@ -63,8 +63,15 @@ fun isWaterSlideSupported(newFeatureSet: String?): Boolean = newFeatureBit(newFe
  */
 private val NO_DEEP_ROUTE_MODELS = setOf("a245", "a298")
 
+/**
+ * Models whose firmware accepts Max+
+ */
+private val MAX_PLUS_MODELS = setOf("a245", "a294", "a296")
+
 fun isDeepRouteSupported(model: String?): Boolean =
     model?.substringAfterLast('.')?.lowercase() !in NO_DEEP_ROUTE_MODELS
+
+fun isMaxPlusSupported(model: String?): Boolean = model?.substringAfterLast('.')?.lowercase() in MAX_PLUS_MODELS
 
 /** SmartPlan is on if any of the three values is its smart code (python-roborock is_smart_mode_set). */
 fun isSmartModeSet(fanPower: Int?, waterBoxMode: Int?, mopMode: Int?): Boolean =
