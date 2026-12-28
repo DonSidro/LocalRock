@@ -12,6 +12,7 @@ import com.kodraliu.localrock.shared.protocol.RoborockProtocolException
 import com.kodraliu.localrock.shared.protocol.V1Envelope
 import com.kodraliu.localrock.shared.protocol.V1Response
 import com.kodraliu.localrock.shared.protocol.gunzip
+import com.kodraliu.localrock.shared.vacuum.camera.OwnedPreviewIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +21,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
@@ -60,6 +63,7 @@ class VacuumSession(
     // In demo mode the session performs no MQTT I/O: start/close are no-ops and every command
     // resolves to an empty response, so the repository's control methods become harmless no-ops.
     private val emptyResponse = V1Response(id = null, result = null, error = null)
+    internal val ownedPreviewIds = OwnedPreviewIds()
     private val mutex = Mutex()
     private val subscribeMutex = Mutex()
     private var nextId = random.nextInt(requestIds.first, requestIds.last + 1)
@@ -175,9 +179,14 @@ class VacuumSession(
      * photo is waited for under that id from before the request goes out.
      */
     suspend fun fetchPhoto(security: SecurityData, photoId: String, timeoutMs: Long = 15_000L): ObstaclePhotoData =
-        obstaclePhotoFromData(
-            requestBlob("get_photo", security, timeoutMs, null) { publicKey -> getPhotoParams(publicKey, security, photoId) },
-        )
+        try {
+            obstaclePhotoFromData(
+                requestBlob("get_photo", security, timeoutMs, null) { publicKey -> getPhotoParams(publicKey, security, photoId) },
+            )
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw PatrolPhotoException(patrolFailureMessage(e), e)
+        }
 
     /**
      * The unzipped photo data of get_patrol_photo for one cruise point (see [parsePatrolThumbnails]), asked
@@ -214,13 +223,25 @@ class VacuumSession(
                 }
                 patrolCipher = cipher
                 return data
+            } catch (e: PhotoUnavailableException) {
+                throw e
             } catch (e: TimeoutCancellationException) {
                 println("[VacLocal] get_patrol_photo cipher_suite $cipher timed out")
                 failure = failure ?: e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            } catch (e: PatrolPhotoException) {
                 println("[VacLocal] get_patrol_photo cipher_suite $cipher failed: ${e.message}")
+                failure = e
+            } catch (e: RoborockProtocolException) {
+                println("[VacLocal] get_patrol_photo cipher_suite $cipher protocol error: ${e.message}")
+                failure = e
+            } catch (e: RobotCommandException) {
+                println("[VacLocal] get_patrol_photo cipher_suite $cipher refused: ${e.message}")
+                failure = e
+            } catch (e: RobotUnsupportedCommandException) {
+                println("[VacLocal] get_patrol_photo cipher_suite $cipher unsupported: ${e.message}")
+                failure = e
+            } catch (e: RobotSilentException) {
+                println("[VacLocal] get_patrol_photo cipher_suite $cipher silent: ${e.message}")
                 failure = e
             }
         }
@@ -251,10 +272,13 @@ class VacuumSession(
                 put("endpoint", security.endpoint)
                 put("nonce", security.nonceHex)
             }
-            sendRequest(
+            val response = sendRequest(
                 requestId, method, params(publicKey), timeoutMs,
                 extraInner = mapOf("security" to securityJson),
-            ).requireOk(method)
+            )
+            if (!blob.isCompleted) {
+                response.requireBlobAck(method)
+            }
             return withTimeout(timeoutMs) { blob.await() }
         } finally {
             mutex.withLock { pendingBlobs.remove(requestId) }

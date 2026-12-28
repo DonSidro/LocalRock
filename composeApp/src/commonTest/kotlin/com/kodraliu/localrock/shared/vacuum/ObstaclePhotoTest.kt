@@ -1,17 +1,35 @@
 package com.kodraliu.localrock.shared.vacuum
 
+import com.kodraliu.localrock.shared.mqtt.MqttClient
+import com.kodraliu.localrock.shared.mqtt.MqttCreds
+import com.kodraliu.localrock.shared.mqtt.MqttNativeConnection
+import com.kodraliu.localrock.shared.mqtt.MqttNativeTransport
+import com.kodraliu.localrock.shared.mqtt.MqttTopics
+import com.kodraliu.localrock.shared.protocol.RoborockCodec
 import com.kodraliu.localrock.shared.protocol.RoborockMessage
 import com.kodraliu.localrock.shared.protocol.RoborockProtocol
 import com.kodraliu.localrock.shared.protocol.RoborockProtocolException
+import com.kodraliu.localrock.shared.protocol.V1Response
 import com.kodraliu.localrock.shared.testing.gzipForTest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ObstaclePhotoTest {
 
@@ -77,6 +95,135 @@ class ObstaclePhotoTest {
         assertEquals(100, start.bodyLength)
         assertContentEquals(body.copyOf(60), start.body)
         assertNull(decodeBlobStart(RoborockMessage(RoborockProtocol.MAP_RESPONSE, body.copyOfRange(60, 100), 1, 1, 1)))
+    }
+
+    @Test
+    fun require_blob_ack_rejects_get_data_failed_and_non_ok_answers() {
+        val okArray = V1Response(id = 1, result = JsonArray(listOf(JsonPrimitive("ok"))), error = null)
+        assertEquals(okArray, okArray.requireBlobAck("get_photo"))
+        val okBare = V1Response(id = 2, result = JsonPrimitive("OK"), error = null)
+        assertEquals(okBare, okBare.requireBlobAck("get_photo"))
+
+        val evicted = V1Response(id = 3, result = JsonArray(listOf(JsonPrimitive("get data failed!!!"))), error = null)
+        val unavailable = assertFailsWith<PhotoUnavailableException> { evicted.requireBlobAck("get_photo") }
+        assertTrue(unavailable.message!!.contains("no longer stored"))
+
+        val refused = V1Response(id = 4, result = JsonArray(listOf(JsonPrimitive("busy"))), error = null)
+        assertFailsWith<PatrolPhotoException> { refused.requireBlobAck("get_photo") }
+
+        val unknown = V1Response(id = 5, result = JsonArray(listOf(JsonPrimitive("unknown_method"))), error = null)
+        assertFailsWith<RobotUnsupportedCommandException> { unknown.requireBlobAck("get_photo") }
+    }
+
+    @Test
+    fun rethrow_if_scope_cancelled_lets_inner_timeout_surface_while_scope_is_active() = runTest {
+        var surfaced: String? = null
+        runCatching {
+            withTimeout(5L) { delay(500L) }
+        }.onFailure { err ->
+            err.rethrowIfScopeCancelled()
+            surfaced = patrolFailureMessage(err)
+        }
+        assertEquals("The robot didn't send the photo in time", surfaced)
+
+        val entered = CompletableDeferred<Unit>()
+        var swallowedOnCancel = false
+        val job = launch {
+            runCatching {
+                entered.complete(Unit)
+                delay(10_000L)
+            }.onFailure { err ->
+                err.rethrowIfScopeCancelled()
+                swallowedOnCancel = true
+            }
+        }
+        entered.await()
+        job.cancel()
+        job.join()
+        assertEquals(false, swallowedOnCancel)
+    }
+
+    @Test
+    fun fetch_photo_and_patrol_photo_fail_fast_when_robot_returns_get_data_failed() = runTest {
+        val localKey = "0123456789abcdef"
+        val codec = RoborockCodec(localKey, prefixed = false)
+        val topics = MqttTopics(publishTopic = "rr/m/i/u/m/d", subscribeTopic = "rr/m/o/u/m/d")
+        var deliver: ((String, ByteArray) -> Unit)? = null
+        val transport = object : MqttNativeTransport {
+            override fun open(
+                host: String,
+                port: Int,
+                tls: Boolean,
+                username: String,
+                password: String,
+                clientId: String,
+                keepAliveSeconds: Int,
+                onConnected: () -> Unit,
+                onFailed: (reason: String) -> Unit,
+                onMessage: (topic: String, payload: ByteArray) -> Unit,
+                onDisconnected: () -> Unit,
+            ): MqttNativeConnection {
+                deliver = onMessage
+                onConnected()
+                return object : MqttNativeConnection {
+                    override val isConnected: Boolean = true
+                    override fun subscribe(topic: String, qos: Int) {}
+                    override fun unsubscribe(topic: String) {}
+                    override fun publish(topic: String, payload: ByteArray, qos: Int, retain: Boolean) {
+                        val reqMsg = codec.decode(payload).single()
+                        val outer = Json.parseToJsonElement(reqMsg.payload.decodeToString()).jsonObject
+                        val innerStr = outer["dps"]!!.jsonObject["101"]!!.jsonPrimitive.content
+                        val inner = Json.parseToJsonElement(innerStr).jsonObject
+                        val id = inner["id"]!!.jsonPrimitive.int
+                        val method = inner["method"]!!.jsonPrimitive.content
+                        val replyInner = when (method) {
+                            "get_random_pkey" -> """{"id":$id,"result":[{"pub_key":{"n":"abcd","e":"010001"}}]}"""
+                            "get_photo", "get_patrol_photo" -> """{"id":$id,"result":["get data failed!!!"]}"""
+                            else -> error("Unexpected method $method")
+                        }
+                        val escaped = replyInner.replace("\\", "\\\\").replace("\"", "\\\"")
+                        val replyOuter = """{"t":1700000000,"dps":{"102":"$escaped"}}""".encodeToByteArray()
+                        val frame = codec.encode(
+                            RoborockMessage(
+                                protocol = RoborockProtocol.RPC_RESPONSE,
+                                payload = replyOuter,
+                                seq = 1,
+                                random = 1,
+                                timestamp = 1700000000,
+                            ),
+                        )
+                        deliver?.invoke(topics.subscribeTopic, frame)
+                    }
+                    override fun close() {}
+                }
+            }
+        }
+        val mqtt = MqttClient(transport)
+        mqtt.start(MqttCreds("localhost", 8883, true, "u", "p"), clientId = "test")
+        mqtt.connected.first { it }
+        val session = VacuumSession(
+            localKey = localKey,
+            mqtt = mqtt,
+            topicsProvider = { topics },
+            nowEpochSeconds = { 1700000000 },
+            scope = backgroundScope,
+        )
+        session.start()
+        testScheduler.runCurrent()
+        try {
+            val security = SecurityData(endpoint = "TESTENDP", nonce = ByteArray(16) { 1 })
+            assertFailsWith<PhotoUnavailableException> {
+                session.fetchPhoto(security, "PHOTO_ID_0000001", timeoutMs = 15_000L)
+            }
+            assertFailsWith<PhotoUnavailableException> {
+                session.fetchPatrolPhotoData(security, taskId = 1700000100L, x = 25000, y = 25000, timeoutMs = 20_000L)
+            }
+            // Virtual clock stays at 0 ms: neither call waited out the 15s / 20s blob timeout.
+            assertEquals(0L, testScheduler.currentTime)
+        } finally {
+            session.close()
+            mqtt.disconnect()
+        }
     }
 
     private fun block(type: Int, payload: ByteArray): ByteArray =        le16(type) + le16(8) + le32(payload.size) + payload
