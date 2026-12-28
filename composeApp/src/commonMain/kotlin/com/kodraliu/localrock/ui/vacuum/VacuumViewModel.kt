@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kodraliu.localrock.shared.AppContainer
 import com.kodraliu.localrock.shared.messages.MessageSeverity
+import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.model.Scene
 import com.kodraliu.localrock.shared.model.SceneRunResult
 import com.kodraliu.localrock.shared.vacuum.AdvertisedFeature
@@ -31,8 +32,10 @@ import com.kodraliu.localrock.shared.vacuum.CleanProgress
 import com.kodraliu.localrock.shared.vacuum.toCleanProgress
 import com.kodraliu.localrock.shared.vacuum.VacuumErrorCodes
 import com.kodraliu.localrock.shared.vacuum.VacuumRepository
+import com.kodraliu.localrock.shared.vacuum.isDeepRouteSupported
 import com.kodraliu.localrock.shared.vacuum.isMatterSupported
 import com.kodraliu.localrock.shared.vacuum.isPetSearchSupported
+import com.kodraliu.localrock.shared.vacuum.isFastRouteSupported
 import com.kodraliu.localrock.shared.vacuum.isSmartPlanSupported
 import com.kodraliu.localrock.shared.vacuum.isWaterSlideSupported
 import com.kodraliu.localrock.shared.vacuum.newFeatureBit
@@ -70,6 +73,7 @@ class VacuumViewModel(
         "Device $duid not found — navigate to DeviceList first to load devices"
     }
 
+    val duid: String = device.duid
     val deviceName: String = device.name
     val modelName: String? = container.deviceRepository.productsByDuid.value[duid]?.model
     val modelDisplayName: String? = productDisplayName(container.deviceRepository.productsByDuid.value[duid])
@@ -84,6 +88,7 @@ class VacuumViewModel(
     private val newFeatureSet: StateFlow<String?> = repository.robotFeatureSet
         .map { it ?: serverFeatureSet }
         .stateIn(viewModelScope, SharingStarted.Eagerly, serverFeatureSet)
+    val supportsFastRoute: Boolean get() = isFastRouteSupported(newFeatureSet.value)
     val dockCapabilities: StateFlow<DockCapabilities> =
         combine(newFeatureSet, repository.robotNewFeatureInfo) { flags, info ->
             DockCapabilities(modelName, info?.toString() ?: serverFeatureInfo, flags)
@@ -114,6 +119,7 @@ class VacuumViewModel(
     val supportsCleanEfficiency: StateFlow<Boolean> = newFeatureSet
         .map { newFeatureBit(it, 108) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, newFeatureBit(serverFeatureSet, 108))
+    val supportsDeepRoute: Boolean = isDeepRouteSupported(modelName)
 
     // The robot's own answer wins; the server's record is the fallback until it has replied.
     val supportsSmartPlan: StateFlow<Boolean> = repository.robotFeatureSet
@@ -194,6 +200,7 @@ class VacuumViewModel(
         }
     }
 
+    val notifyEnabled: StateFlow<Boolean> = container.appSettings.notifyEnabled
     val videoEnabled = container.appSettings.videoEnabled
     fun setVideoEnabled(value: Boolean) = container.appSettings.setVideoEnabled(value)
 
@@ -373,6 +380,12 @@ class VacuumViewModel(
         }
 
         viewModelScope.launch {
+            container.foregroundEvents.collect {
+                repository.requestImmediateRefresh()
+            }
+        }
+
+        viewModelScope.launch {
             repository.unresponsive.collect { quiet ->
                 if (quiet) {
                     loadLastKnown()
@@ -431,15 +444,27 @@ class VacuumViewModel(
             _busy.value = true
             try {
                 actionMutex.withLock {
-                    try {
-                        repository.fetchMap()
+                    suspend fun pull() {
+                        repository.refreshMapNow()
+                        runCatching { repository.refreshStatus() }
                         runCatching { repository.rooms() }
                         coroutineContext.ensureActive()
+                    }
+                    try {
+                        pull()
                     } catch (e: Throwable) {
                         coroutineContext.ensureActive()
-                        container.messages.error(describe(e))
-                        runCatching { repository.forceReconnect() }
-                        coroutineContext.ensureActive()
+                        if (e is TimeoutCancellationException || e is MqttClientException) {
+                            repository.reconnectAndAwait()
+                            try {
+                                pull()
+                            } catch (retryError: Throwable) {
+                                coroutineContext.ensureActive()
+                                container.messages.error(describe(retryError))
+                            }
+                        } else {
+                            container.messages.error(describe(e))
+                        }
                     }
                 }
             } finally {

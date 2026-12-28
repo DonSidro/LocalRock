@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,18 +13,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,8 +36,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -50,7 +60,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.kodraliu.localrock.shared.vacuum.CLEAN_TYPE_PET_PATROL
 import com.kodraliu.localrock.shared.vacuum.CleanRecord
+import com.kodraliu.localrock.shared.vacuum.LocalGallerySaver
 import com.kodraliu.localrock.shared.vacuum.PatrolThumbnail
 import com.kodraliu.localrock.shared.vacuum.cleanDurationLabel
 import com.kodraliu.localrock.shared.vacuum.cruiseTitle
@@ -58,30 +72,42 @@ import com.kodraliu.localrock.shared.vacuum.patrolFailureMessage
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.PatrolPoint
 import com.kodraliu.localrock.ui.AppColors
-import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import org.jetbrains.compose.resources.decodeToImageBitmap
 
-/** A Cruise run: its map with numbered points, then each point's photos, loaded as the row scrolls into view. */
+internal data class OpenPatrolPhoto(
+    val taskId: Long,
+    val point: PatrolPoint,
+    val photoId: String?,
+    val initialBitmap: ImageBitmap,
+    val initialBytes: ByteArray,
+)
+
+/** A Cruise or Pet Patrol run: its map with numbered points, then each point's photos, loaded as the row scrolls into view. */
 @Composable
 internal fun CruiseRecordDetail(
     record: CleanRecord,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
     loadThumbnails: suspend (taskId: Long, x: Int, y: Int) -> List<PatrolThumbnail>,
+    loadOriginal: suspend (taskId: Long, x: Int, y: Int, photoId: String) -> ByteArray,
     mapRotation: Int,
     modifier: Modifier = Modifier,
 ) {
     var map by remember(record.beginEpoch) { mutableStateOf<ParsedMap?>(null) }
     var failed by remember(record.beginEpoch) { mutableStateOf(false) }
-    var enlarged by remember(record.beginEpoch) { mutableStateOf<ImageBitmap?>(null) }
+    var openPhoto by remember(record.beginEpoch) { mutableStateOf<OpenPatrolPhoto?>(null) }
     LaunchedEffect(record.beginEpoch) {
         runCatching { loadMap(record.beginEpoch) }.onSuccess { map = it }.onFailure { failed = true }
     }
     val loaded = map
     val points = loaded?.patrolPoints.orEmpty()
     val done = record.complete == 1
+    val isPetPatrol = record.cleanType == CLEAN_TYPE_PET_PATROL
+
     LazyColumn(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -118,7 +144,7 @@ internal fun CruiseRecordDetail(
                 }
                 if (loaded != null && points.isEmpty()) {
                     Text(
-                        "The robot sent no cruise points for this run.",
+                        if (isPetPatrol) "No pet photos were saved for this run." else "The robot sent no cruise points for this run.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -126,17 +152,164 @@ internal fun CruiseRecordDetail(
             }
         }
         itemsIndexed(points) { index, point ->
-            CruisePointRow(index, point, loaded?.patrolTaskId ?: 0L, loadThumbnails) { enlarged = it }
+            val taskId = loaded?.patrolTaskId ?: 0L
+            CruisePointRow(
+                index = index,
+                point = point,
+                taskId = taskId,
+                isPetPatrol = isPetPatrol,
+                loadThumbnails = loadThumbnails,
+                onOpen = { photoIndex, bmp, bytes ->
+                    openPhoto = OpenPatrolPhoto(
+                        taskId = taskId,
+                        point = point,
+                        photoId = point.photoIds.getOrNull(photoIndex),
+                        initialBitmap = bmp,
+                        initialBytes = bytes,
+                    )
+                },
+            )
         }
     }
-    enlarged?.let { image ->
-        AlertDialog(
-            onDismissRequest = { enlarged = null },
-            confirmButton = { TextButton(onClick = { enlarged = null }) { Text("Close") } },
-            text = {
-                Image(image, "Cruise photo", Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium), contentScale = ContentScale.Fit)
-            },
+
+    openPhoto?.let { active ->
+        FullScreenPatrolPhotoDialog(
+            photo = active,
+            loadOriginal = loadOriginal,
+            onDismiss = { openPhoto = null },
         )
+    }
+}
+
+@Composable
+internal fun FullScreenPatrolPhotoDialog(
+    photo: OpenPatrolPhoto,
+    loadOriginal: suspend (taskId: Long, x: Int, y: Int, photoId: String) -> ByteArray,
+    onDismiss: () -> Unit,
+) {
+    var displayBitmap by remember(photo) { mutableStateOf(photo.initialBitmap) }
+    var displayBytes by remember(photo) { mutableStateOf(photo.initialBytes) }
+    var loadingHd by remember(photo) { mutableStateOf(!photo.photoId.isNullOrBlank()) }
+    var hdLoaded by remember(photo) { mutableStateOf(false) }
+    var saveMessage by remember(photo) { mutableStateOf<String?>(null) }
+    var zoom by remember(photo) { mutableFloatStateOf(1f) }
+    var pan by remember(photo) { mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(photo) {
+        val pid = photo.photoId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        runCatching {
+            val bytes = loadOriginal(photo.taskId, photo.point.x, photo.point.y, pid)
+            bytes.decodeToImageBitmap() to bytes
+        }.onSuccess { (bmp, bytes) ->
+            displayBitmap = bmp
+            displayBytes = bytes
+            hdLoaded = true
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+        }
+        loadingHd = false
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(photo) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            val nextZoom = (zoom * zoomChange).coerceIn(1f, 4f)
+                            zoom = nextZoom
+                            pan = if (nextZoom <= 1.01f) Offset.Zero else pan + panChange
+                        }
+                    }
+                    .pointerInput(photo) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (zoom > 1.05f) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    zoom = 2.2f
+                                }
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = displayBitmap,
+                    contentDescription = "Patrol photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = pan.x
+                            translationY = pan.y
+                        },
+                )
+            }
+
+            // Top bar
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                    Text(
+                        "${displayBitmap.width} × ${displayBitmap.height}" + when {
+                            loadingHd -> " · Loading HD…"
+                            hdLoaded -> " · HD"
+                            else -> ""
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+                if (LocalGallerySaver.isSupported) {
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                saveMessage = runCatching { LocalGallerySaver.savePhoto("patrol", displayBytes) }
+                                    .getOrElse { it.message ?: "Could not save photo" }
+                            }
+                        },
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+
+            saveMessage?.let { msg ->
+                Surface(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(20.dp),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(msg, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
     }
 }
 
@@ -145,51 +318,64 @@ private fun CruisePointRow(
     index: Int,
     point: PatrolPoint,
     taskId: Long,
+    isPetPatrol: Boolean,
     loadThumbnails: suspend (taskId: Long, x: Int, y: Int) -> List<PatrolThumbnail>,
-    onOpen: (ImageBitmap) -> Unit,
+    onOpen: (photoIndex: Int, ImageBitmap, ByteArray) -> Unit,
 ) {
-    var photos by remember(taskId, point) { mutableStateOf<List<ImageBitmap>?>(null) }
+    var photos by remember(taskId, point) { mutableStateOf<List<Pair<ImageBitmap, ByteArray>>?>(null) }
     var failure by remember(taskId, point) { mutableStateOf<String?>(null) }
     var attempt by remember(taskId, point) { mutableStateOf(0) }
     LaunchedEffect(taskId, point, attempt) {
         failure = null
-        runCatching { loadThumbnails(taskId, point.x, point.y).map { it.image.decodeToImageBitmap() } }
+        runCatching { loadThumbnails(taskId, point.x, point.y).map { it.image.decodeToImageBitmap() to it.image } }
             .onSuccess { photos = it }
-            .onFailure {
-                if (it is CancellationException) throw it
-                failure = patrolFailureMessage(it)
+            .onFailure { e ->
+                if (e is CancellationException) throw e
+                failure = patrolFailureMessage(e)
             }
     }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Cruise point ${index + 1}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-        val shown = photos
+        Text(
+            if (isPetPatrol) "Pet spotted${if (index > 0) " (${index + 1})" else ""}" else "Cruise point ${index + 1}",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        val loaded = photos
+        val error = failure
         when {
-            shown != null && shown.isEmpty() -> Text(
-                "No photos for this point.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            shown != null -> LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(shown) { image ->
+            loaded != null && loaded.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(loaded) { pIdx, (thumb, rawBytes) ->
                     Image(
-                        image,
-                        "Cruise point ${index + 1} photo",
-                        Modifier.size(96.dp).clip(MaterialTheme.shapes.medium).clickable { onOpen(image) },
+                        bitmap = thumb,
+                        contentDescription = if (isPetPatrol) "Pet photo" else "Cruise point ${index + 1}",
                         contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(135.dp)
+                            .clip(MaterialTheme.shapes.large)
+                            .clickable { onOpen(pIdx, thumb, rawBytes) },
                     )
                 }
             }
-            failure != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            loaded != null -> Text(
+                "No photos at this point",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            error != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Couldn't load the photos: $failure",
-                    Modifier.weight(1f),
+                    error,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
                 TextButton(onClick = { attempt++ }) { Text("Retry") }
             }
-            else -> Surface(Modifier.size(96.dp), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Box(contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+            else -> Surface(
+                Modifier.width(180.dp).height(135.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Box(contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
             }
         }
     }

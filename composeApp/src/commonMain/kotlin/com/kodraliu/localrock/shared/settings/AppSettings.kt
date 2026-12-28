@@ -1,5 +1,6 @@
 package com.kodraliu.localrock.shared.settings
 
+import com.kodraliu.localrock.shared.notify.WearPart
 import com.russhwolf.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,7 @@ private const val KEY_NOTIFY_ENABLED = "notify_enabled"
 private const val KEY_NOTIFY_ERRORS = "notify_errors"
 private const val KEY_NOTIFY_FINISHED = "notify_finished"
 private const val KEY_NOTIFY_DOCK = "notify_dock"
+private const val KEY_NOTIFY_PARTS = "notify_parts"
 private const val KEY_NOTIFY_BACKGROUND = "notify_background"
 private const val KEY_NOTIFY_PROGRESS = "notify_progress"
 private const val KEY_LAST_OPENED_DUID = "last_opened_duid"
@@ -158,6 +160,25 @@ class AppSettings(private val settings: Settings) {
     fun setNotifyDock(value: Boolean) {
         settings.putBoolean(KEY_NOTIFY_DOCK, value)
         _notifyDock.value = value
+    }
+
+    private val _notifyParts = MutableStateFlow(settings.getBoolean(KEY_NOTIFY_PARTS, true))
+    val notifyParts: StateFlow<Boolean> = _notifyParts.asStateFlow()
+
+    fun setNotifyParts(value: Boolean) {
+        settings.putBoolean(KEY_NOTIFY_PARTS, value)
+        _notifyParts.value = value
+    }
+
+    /** The worn parts of a robot that were announced already, so a restart does not announce them again. */
+    fun toldParts(duid: String): Set<WearPart> {
+        val names = settings.getStringOrNull("told_parts_$duid")?.split(",") ?: return emptySet()
+        return WearPart.entries.filter { it.name in names }.toSet()
+    }
+
+    fun setToldParts(duid: String, parts: Set<WearPart>) {
+        val key = "told_parts_$duid"
+        if (parts.isEmpty()) settings.remove(key) else settings.putString(key, parts.joinToString(",") { it.name })
     }
 
     /** Keep watching after the app is closed. Only does anything where the platform allows it. */

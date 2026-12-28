@@ -31,3 +31,7 @@ internal fun ZoneRect.withCorner(index: Int, xMm: Int, yMm: Int, minSide: Int = 
     val y = if (yMm >= fy) maxOf(yMm, fy + minSide) else minOf(yMm, fy - minSide)
     return copy(x1 = minOf(x, fx), y1 = minOf(y, fy), x2 = maxOf(x, fx), y2 = maxOf(y, fy))
 }
+
+/** The zones as they go to the robot: each cleaned [passes] times, or once in vacuum-then-mop, as for rooms. */
+internal fun List<ZoneRect>.withPasses(passes: Int, vacuumThenMop: Boolean): List<ZoneRect> =
+    map { it.copy(times = if (vacuumThenMop) 1 else passes) }

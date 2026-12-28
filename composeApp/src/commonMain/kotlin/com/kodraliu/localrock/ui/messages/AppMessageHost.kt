@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -58,14 +59,25 @@ private fun visualsFor(severity: MessageSeverity): SeverityVisuals {
 
 
 @Composable
-fun MessageBannerArea(center: MessageCenter, modifier: Modifier = Modifier) {
+fun MessageBannerArea(
+    center: MessageCenter,
+    modifier: Modifier = Modifier,
+    /** Called with [com.kodraliu.localrock.shared.messages.AppBanner.openDuid] when such a banner is tapped. */
+    onOpenDevice: (String) -> Unit = {},
+) {
     val banners by center.banners.collectAsState()
     Column(modifier.fillMaxWidth()) {
-        banners.forEach { banner ->
+        banners.forEachIndexed { index, banner ->
             val v = visualsFor(banner.severity)
+            val open = banner.openDuid
             Surface(color = v.container, contentColor = v.content, modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (open != null) Modifier.clickable { onOpenDevice(open) } else Modifier)
+                        // Only the top banner sits under the status bar.
+                        .then(if (index == 0) Modifier.statusBarsPadding() else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

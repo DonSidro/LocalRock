@@ -19,6 +19,15 @@ class SmartPlanTest {
     }
 
     @Test
+    fun fast_route_support_is_bit_8() {
+        // A Qrevo Pro's real newFeatureSet: python-roborock reads is_clean_route_fast_mode_supported
+        // (mask 256 of the last 8 hex characters) as true for it, and the robot accepts route 304.
+        assertTrue(isFastRouteSupported("42BA8F5C7EDAFFFE"))
+        assertFalse(isFastRouteSupported("42BA8F5C7EDAFEFE"))
+        assertFalse(isFastRouteSupported(null))
+    }
+
+    @Test
     fun feature_bit_is_false_for_short_missing_or_invalid_strings() {
         assertFalse(newFeatureBit("8000000000000", 55))
         assertFalse(newFeatureBit(null, 55))
@@ -66,5 +75,14 @@ class SmartPlanTest {
             """[{"fan_power":110,"water_box_mode":209,"mop_mode":306}]""",
             encodeCleanMotorModeParams(VacuumFanPower.SMART, WaterBoxMode.SMART, MopRoute.SMART).toString(),
         )
+    }
+
+    @Test
+    fun deep_route_is_hidden_on_models_that_reject_code_301() {
+        assertFalse(isDeepRouteSupported("roborock.vacuum.a245"))
+        assertFalse(isDeepRouteSupported("roborock.vacuum.a298"))
+        assertFalse(isDeepRouteSupported("a298"))
+        assertTrue(isDeepRouteSupported("roborock.vacuum.a101"))
+        assertTrue(isDeepRouteSupported(null))
     }
 }

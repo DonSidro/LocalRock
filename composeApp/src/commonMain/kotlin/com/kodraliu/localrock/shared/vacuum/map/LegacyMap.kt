@@ -31,6 +31,7 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
     val obstacles = mutableListOf<MapObstacle>()
     val furnitureBlocks = mutableListOf<MapFurnitureBlock>()
     var patrolPoints: List<PatrolPoint> = emptyList()
+    var petPatrolPoints: List<PatrolPoint> = emptyList()
     var patrolTaskId: Long? = null
     var zoneBlock: Triple<Int, Int, Int>? = null
     var eraserZones: List<MapZone> = emptyList()
@@ -139,6 +140,26 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
                 patrolTaskId = u32(bytes, off + 8).toLong() and 0xFFFFFFFFL
                 patrolPoints = parsePatrolPoints(bytes, off + blockHeaderLen, u32(bytes, off + 12), blockDataLen)
             }
+            BLOCK_PET_PATROL -> {
+                val task = if (blockHeaderLen >= 12) {
+                    (u32(bytes, off + 8).toLong() and 0xFFFFFFFFL).takeIf { it != 0L }
+                } else {
+                    null
+                }
+                if ((patrolTaskId == null || patrolTaskId == 0L) && task != null) {
+                    patrolTaskId = task
+                }
+                if (blockDataLen >= PET_PATROL_RECORD_BYTES) {
+                    val count = if (blockHeaderLen >= 16) {
+                        u32(bytes, off + 12).takeIf { it > 0 } ?: (blockDataLen / PET_PATROL_RECORD_BYTES)
+                    } else {
+                        blockDataLen / PET_PATROL_RECORD_BYTES
+                    }
+                    val pts = parsePatrolPoints(bytes, off + blockHeaderLen, count, blockDataLen)
+                    petPatrolPoints = petPatrolPoints + pts
+                    patrolPoints = patrolPoints + pts
+                }
+            }
             BLOCK_ZONE_LINES -> zoneBlock = Triple(off, blockHeaderLen, blockDataLen)
             BLOCK_ERASER_ZONES -> eraserZones = parseEraserZones(bytes, off, blockHeaderLen, blockDataLen)
             in UNMODELED_RESTRICTION_BLOCKS ->
@@ -237,6 +258,7 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
         furnitureBlocks = furnitureBlocks,
         originalGrid = pixels,
         patrolPoints = patrolPoints,
+        petPatrolPoints = petPatrolPoints,
         patrolTaskId = patrolTaskId,
         pathFlags = pathFlags.takeIf { it.size == path.size } ?: emptyList(),
         carpetMask = carpetMask?.takeIf { it.size == grid.size },
@@ -336,8 +358,10 @@ private fun parsePatrolPoints(bytes: ByteArray, body: Int, count: Int, dataLen: 
 }
 
 private const val BLOCK_PATROL = 37
+private const val BLOCK_PET_PATROL = 38
 private const val PATROL_FIXED_BYTES = 6
 private const val PATROL_ID_BYTES = 32
+private const val PET_PATROL_RECORD_BYTES = PATROL_FIXED_BYTES + PATROL_ID_BYTES
 
 /**
  * Block 55: u32 zone count at `off+8`, then per zone u16 segment, u16 point count, u16 point size and points of

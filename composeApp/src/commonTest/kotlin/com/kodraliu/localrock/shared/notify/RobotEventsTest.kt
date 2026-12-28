@@ -159,4 +159,78 @@ class RobotEventsTest {
         )
         assertEquals("Cleaning finished", RobotEvent.CleanFinished(null, 0).toNotification("d1", "S8").body)
     }
+
+    @Test
+    fun maintenance_text() {
+        assertEquals(
+            RobotNotification("d1", "S8", "Maintenance due: filter, sensors", alert = false, upkeep = true),
+            RobotEvent.PartsDue(listOf(WearPart.FILTER, WearPart.SENSORS)).toNotification("d1", "S8"),
+        )
+    }
+
+    @Test
+    fun only_the_same_kind_from_the_same_robot_replaces_a_notification() {
+        val stuck = RobotEvent.Error(8).toNotification("d1", "S8")
+        val finished = RobotEvent.CleanFinished(null, null).toNotification("d1", "S8")
+        val worn = RobotEvent.PartsDue(listOf(WearPart.FILTER)).toNotification("d1", "S8")
+        assertEquals(4, setOf(stuck.slot, finished.slot, worn.slot, worn.copy(duid = "d2").slot).size)
+        assertEquals(stuck.slot, RobotEvent.DockAlert(DockErrorCodes.WATER_EMPTY).toNotification("d1", "S8").slot)
+    }
+
+    @Test
+    fun pet_found_notification_respects_robot_alerts_switch() {
+        val posted = mutableListOf<RobotNotification>()
+        val notifier = object : RobotNotifier {
+            override fun post(notification: RobotNotification) {
+                posted += notification
+            }
+            override fun showProgress(progress: RobotProgress) = Unit
+            override fun clearProgress(duid: String) = Unit
+        }
+        val photo = byteArrayOf(1, 2, 3)
+
+        postPetFoundNotification(notifyEnabled = false, notifier = notifier, duid = "d1", deviceName = "S8", imageBytes = photo)
+        assertEquals(emptyList(), posted)
+
+        postPetFoundNotification(notifyEnabled = true, notifier = notifier, duid = "d1", deviceName = "S8", imageBytes = photo)
+        assertEquals(1, posted.size)
+        val sent = posted.single()
+        assertEquals("d1", sent.duid)
+        assertEquals("Pet found!", sent.title)
+        assertEquals("S8 spotted a pet and snapped a photo.", sent.body)
+        assertEquals(false, sent.alert)
+        assertEquals(false, sent.upkeep)
+        assertEquals("d1-finished", sent.slot)
+        assertEquals(photo, sent.imageBytes)
+    }
+
+    @Test
+    fun a_problem_already_there_when_watching_starts_is_current() {
+        assertEquals(
+            RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY),
+            docked.copy(dockErrorStatus = DockErrorCodes.WATER_EMPTY).currentProblem(),
+        )
+    }
+
+    @Test
+    fun nothing_wrong_or_nothing_known_is_no_problem() {
+        assertEquals(null, docked.currentProblem())
+        assertEquals(null, VacuumStatus().currentProblem())
+    }
+
+    @Test
+    fun a_robot_error_and_a_dock_problem_are_both_shown() {
+        assertEquals(
+            "Main brush jammed · Clean water tank empty",
+            RobotProblem(errorCode = 5, dockCode = DockErrorCodes.WATER_EMPTY).text,
+        )
+        assertEquals("Clean water tank empty", RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY).text)
+    }
+
+    @Test
+    fun a_stopped_robot_is_urgent_and_dock_upkeep_is_not() {
+        assertEquals(true, RobotProblem(errorCode = 8, dockCode = 0).urgent)
+        assertEquals(true, RobotProblem(errorCode = 8, dockCode = DockErrorCodes.WATER_EMPTY).urgent)
+        assertEquals(false, RobotProblem(errorCode = 0, dockCode = DockErrorCodes.WATER_EMPTY).urgent)
+    }
 }

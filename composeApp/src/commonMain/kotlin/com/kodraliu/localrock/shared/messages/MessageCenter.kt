@@ -20,6 +20,8 @@ data class AppBanner(
     val text: String,
     val severity: MessageSeverity,
     val dismissible: Boolean = true,
+    /** The robot a tap on the banner opens, if it is about one. */
+    val openDuid: String? = null,
 )
 
 
@@ -42,9 +44,15 @@ class MessageCenter {
     fun info(text: String) = post(text, MessageSeverity.INFO)
     fun success(text: String) = post(text, MessageSeverity.SUCCESS)
 
-    fun showBanner(key: String, text: String, severity: MessageSeverity, dismissible: Boolean = true) {
+    fun showBanner(
+        key: String,
+        text: String,
+        severity: MessageSeverity,
+        dismissible: Boolean = true,
+        openDuid: String? = null,
+    ) {
         _banners.update { list ->
-            list.filterNot { it.key == key } + AppBanner(key, text, severity, dismissible)
+            list.filterNot { it.key == key } + AppBanner(key, text, severity, dismissible, openDuid)
         }
     }
 
@@ -52,7 +60,17 @@ class MessageCenter {
         _banners.update { list -> list.filterNot { it.key == key } }
     }
 
+    /** Drops every banner about a robot, for when the user signs out. */
+    fun dismissRobotBanners() {
+        _banners.update { list -> list.filter { it.openDuid == null } }
+    }
+
     companion object {
         const val BANNER_MQTT = "mqtt-connection"
+
+        fun robotProblemBanner(duid: String) = "robot-problem-$duid"
+
+        /** Apart from the problem banner, which goes away by itself once the robot is fine again. */
+        fun wornPartsBanner(duid: String) = "worn-parts-$duid"
     }
 }

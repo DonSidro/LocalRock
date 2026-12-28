@@ -25,8 +25,8 @@ class B01MapTest {
         assertEquals(340, map.width)
         assertEquals(300, map.height)
         assertEquals(340 * 300, map.grid.size)
-        assertEquals(3784, map.floorCells)
-        assertEquals(25841, map.wallCells)
+        assertEquals(25841, map.floorCells)
+        assertEquals(3784, map.wallCells)
         assertEquals(10, map.rooms.size)
         assertEquals(0.05f, map.resolution)
         assertNotNull(map.rooms)
@@ -49,10 +49,10 @@ class B01MapTest {
             128 -> floor++
             else -> other++
         }
-        // Per python-roborock's B01 grid mapping, only these three values are expected.
+        // Only these three values are expected, with the robot's floor (127) and wall (128) swapped to the app's codes.
         assertEquals(0, other, "Unexpected grid values present in fixture")
         assertEquals(72375, unknown)
-        assertEquals(25841, wall)
-        assertEquals(3784, floor)
+        assertEquals(3784, wall)
+        assertEquals(25841, floor)
     }
 }

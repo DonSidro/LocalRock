@@ -18,7 +18,7 @@ private object IosRobotNotifier : RobotNotifier {
         content.setBody(notification.body)
         content.setSound(UNNotificationSound.defaultSound)
         val request = UNNotificationRequest.requestWithIdentifier(
-            identifier = "${notification.duid}-${if (notification.alert) "alert" else "finished"}",
+            identifier = notification.slot,
             content = content,
             trigger = null,
         )

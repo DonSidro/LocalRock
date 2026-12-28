@@ -63,11 +63,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -109,6 +111,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kodraliu.localrock.shared.vacuum.AdvertisedFeature
 import com.kodraliu.localrock.shared.vacuum.BetaFeatureState
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_OBSTACLE_PHOTO_PRIVACY
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_OBSTACLE_PHOTOS
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_PET_MODE
+import com.kodraliu.localrock.shared.vacuum.CAMERA_BIT_PET_SNAPSHOT
 import com.kodraliu.localrock.shared.vacuum.FeatureChoice
 import com.kodraliu.localrock.shared.vacuum.choiceLabelFor
 import com.kodraliu.localrock.shared.vacuum.CleanRecord
@@ -117,7 +123,10 @@ import com.kodraliu.localrock.shared.vacuum.CleanTimelineStep
 import com.kodraliu.localrock.shared.vacuum.carpetModeChoices
 import com.kodraliu.localrock.shared.vacuum.carpetModeOptions
 import com.kodraliu.localrock.shared.vacuum.CleanSummary
+import com.kodraliu.localrock.shared.vacuum.ObstaclePhotoData
 import com.kodraliu.localrock.shared.vacuum.PatrolThumbnail
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
 import com.kodraliu.localrock.shared.vacuum.ConsumableStatus
 import com.kodraliu.localrock.shared.vacuum.totalAreaLabel
 import com.kodraliu.localrock.shared.vacuum.finishReasonLabel
@@ -207,6 +216,10 @@ fun VacuumSettingsScreen(
     val supportsMatter by viewModel.supportsMatter.collectAsState()
     val dockCapabilities by viewModel.dockCapabilities.collectAsState()
 
+    LaunchedEffect(Unit) {
+        runCatching { repository.fetchRobotSettings() }
+    }
+
     // Every feature the robot reports is read once, so a page with none is not offered. The list
     // grows when the robot's own flags arrive after the server's, and is read again then.
     LaunchedEffect(betaFeatureDefs) {
@@ -232,7 +245,10 @@ fun VacuumSettingsScreen(
                 route = SettingsRoute.Carpet
             },
             onFloor = if (betaFeatures.inSection(FeatureSection.FLOOR).isEmpty()) null else ({ route = SettingsRoute.Floor }),
-            onObstacle = if (betaFeatures.inSection(FeatureSection.OBSTACLE).isEmpty()) null else ({ route = SettingsRoute.Obstacle }),
+            onObstacle = if (betaFeatures.inSection(FeatureSection.OBSTACLE).isEmpty() && robotSettings.cameraStatus == null) null else ({
+                scope.launch { runCatching { repository.fetchRobotSettings() } }
+                route = SettingsRoute.Obstacle
+            }),
             onDockSettings = {
                 scope.launch {
                     runCatching { repository.fetchDockSettings() }
@@ -274,6 +290,12 @@ fun VacuumSettingsScreen(
             features = betaFeatures.inSection(FeatureSection.OBSTACLE),
             onToggle = { id, on -> viewModel.report { it.setBetaFeature(id, on) } },
             onChoice = { id, value -> viewModel.report { it.setBetaChoice(id, value) } },
+            cameraStatus = robotSettings.cameraStatus,
+            onTogglePetMode = { on -> viewModel.report { it.setPetModeEnabled(on) } },
+            onToggleObstaclePhotos = { on, grantConsent ->
+                viewModel.report { it.setObstaclePhotosEnabled(on, grantConsent) }
+            },
+            onTogglePetSnaps = { on -> viewModel.report { it.setPetSnapsEnabled(on) } },
             onBack = { route = SettingsRoute.Root },
         )
         SettingsRoute.BetaFeatures -> BetaFeaturesScreen(
@@ -352,6 +374,8 @@ fun VacuumSettingsScreen(
                 summary = cleanSummary,
                 loadMap = { repository.fetchCleanRecordMap(it) },
                 loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
+                loadObstaclePhoto = { repository.fetchObstaclePhoto(it) },
+                loadPatrolOriginal = { task, x, y, photoId -> repository.fetchPatrolOriginal(task, x, y, photoId) },
                 mapRotation = mapRotation,
                 loadTimeline = repository::fetchCleanTimeline,
                 roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
@@ -418,6 +442,8 @@ fun VacuumHistoryScreen(viewModel: VacuumViewModel, onBack: () -> Unit) {
         summary = cleanSummary,
         loadMap = { repository.fetchCleanRecordMap(it) },
         loadThumbnails = { task, x, y -> repository.fetchPatrolThumbnails(task, x, y) },
+        loadObstaclePhoto = { repository.fetchObstaclePhoto(it) },
+        loadPatrolOriginal = { task, x, y, photoId -> repository.fetchPatrolOriginal(task, x, y, photoId) },
         mapRotation = mapRotation,
         loadTimeline = repository::fetchCleanTimeline,
         roomName = { id -> rooms.firstOrNull { it.id == id }?.name },
@@ -1004,6 +1030,8 @@ private fun HistoryScreen(
     summary: CleanSummary?,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
     loadThumbnails: suspend (taskId: Long, x: Int, y: Int) -> List<PatrolThumbnail>,
+    loadObstaclePhoto: suspend (String) -> ObstaclePhotoData,
+    loadPatrolOriginal: suspend (taskId: Long, x: Int, y: Int, photoId: String) -> ByteArray,
     mapRotation: Int,
     loadTimeline: suspend (CleanRecord) -> List<CleanTimelineStep>?,
     roomName: (Int) -> String?,
@@ -1040,9 +1068,9 @@ private fun HistoryScreen(
         CenteredContent {
             if (open != null) {
                 if (open.isCruise) {
-                    CruiseRecordDetail(open, loadMap, loadThumbnails, mapRotation, Modifier.padding(padding))
+                    CruiseRecordDetail(open, loadMap, loadThumbnails, loadPatrolOriginal, mapRotation, Modifier.padding(padding))
                 } else {
-                    CleanRecordDetail(open, loadMap, loadTimeline, roomName, mapRotation, Modifier.padding(padding))
+                    CleanRecordDetail(open, loadMap, loadObstaclePhoto, loadTimeline, roomName, mapRotation, Modifier.padding(padding))
                 }
             } else if (records.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -1205,10 +1233,12 @@ private fun CruiseRecordRow(record: CleanRecord, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CleanRecordDetail(
     record: CleanRecord,
     loadMap: suspend (beginEpoch: Long) -> ParsedMap,
+    loadObstaclePhoto: suspend (String) -> ObstaclePhotoData,
     loadTimeline: suspend (CleanRecord) -> List<CleanTimelineStep>?,
     roomName: (Int) -> String?,
     mapRotation: Int,
@@ -1218,8 +1248,12 @@ private fun CleanRecordDetail(
     val tags = cleanRecordTags(record)
     var map by remember(record.beginEpoch) { mutableStateOf<ParsedMap?>(null) }
     var failed by remember(record.beginEpoch) { mutableStateOf(false) }
+    var openObstacle by remember(record.beginEpoch) { mutableStateOf<MapObstacle?>(null) }
     LaunchedEffect(record.beginEpoch) {
         runCatching { loadMap(record.beginEpoch) }.onSuccess { map = it }.onFailure { failed = true }
+    }
+    val visibleObstacles = remember(map) {
+        map?.let { m -> m.obstacles.filter { !m.isErasedMm(it.x, it.y) } }.orEmpty()
     }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(
@@ -1231,10 +1265,23 @@ private fun CleanRecordDetail(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                map != null -> SavedMapImage(map!!, Modifier.fillMaxSize().padding(8.dp), mapRotation)
+                map != null -> SavedMapImage(
+                    map = map!!,
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    rotationDegrees = mapRotation,
+                    showObstacles = true,
+                    onObstacleTap = { openObstacle = it },
+                )
                 failed -> Text("Couldn't load this run's map", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             }
+        }
+        if (visibleObstacles.isNotEmpty()) {
+            Text(
+                "${visibleObstacles.size} obstacle${if (visibleObstacles.size == 1) "" else "s"} marked — tap a badge on the map to inspect",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -1271,6 +1318,11 @@ private fun CleanRecordDetail(
             }
         }
         CleanTimelineCard(record, loadTimeline, roomName)
+    }
+    openObstacle?.let { obstacle ->
+        ModalBottomSheet(onDismissRequest = { openObstacle = null }) {
+            ObstacleSheetContent(obstacle, loadPhoto = loadObstaclePhoto)
+        }
     }
 }
 
@@ -1847,7 +1899,12 @@ private fun FeatureSectionScreen(
     onToggle: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     onChoice: (String, Int) -> Unit = { _, _ -> },
+    cameraStatus: Int? = null,
+    onTogglePetMode: ((Boolean) -> Unit)? = null,
+    onToggleObstaclePhotos: ((enabled: Boolean, grantPrivacyConsent: Boolean) -> Unit)? = null,
+    onTogglePetSnaps: ((Boolean) -> Unit)? = null,
 ) {
+    var confirmObstaclePhotoConsent by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1858,12 +1915,95 @@ private fun FeatureSectionScreen(
     ) { padding ->
         CenteredContent {
             LazyColumn(contentPadding = padding) {
+                if (cameraStatus != null && onTogglePetMode != null && onToggleObstaclePhotos != null && onTogglePetSnaps != null) {
+                    val petModeOn = (cameraStatus and CAMERA_BIT_PET_MODE) != 0
+                    val obstaclePhotosOn = (cameraStatus and CAMERA_BIT_OBSTACLE_PHOTOS) != 0
+                    val obstaclePhotoPrivacyAgreed = (cameraStatus and CAMERA_BIT_OBSTACLE_PHOTO_PRIVACY) != 0
+                    val petSnapsOn = (cameraStatus and CAMERA_BIT_PET_SNAPSHOT) != 0
+                    val petSnapsAllowed = petModeOn && obstaclePhotosOn
+                    item(key = "camera_pet_mode") {
+                        ListItem(
+                            headlineContent = { Text("Pet mode (I have pets)") },
+                            supportingContent = { Text("Enable pet recognition and Find my pet") },
+                            trailingContent = {
+                                Switch(
+                                    checked = petModeOn,
+                                    onCheckedChange = onTogglePetMode,
+                                )
+                            },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                    item(key = "camera_obstacle_photos") {
+                        ListItem(
+                            headlineContent = { Text("Obstacle photos") },
+                            supportingContent = { Text("Save encrypted photos of obstacles spotted during cleaning") },
+                            trailingContent = {
+                                Switch(
+                                    checked = obstaclePhotosOn,
+                                    onCheckedChange = { on ->
+                                        if (on && !obstaclePhotoPrivacyAgreed) {
+                                            confirmObstaclePhotoConsent = true
+                                        } else {
+                                            onToggleObstaclePhotos(on, false)
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                    item(key = "camera_pet_snaps") {
+                        ListItem(
+                            headlineContent = { Text("Pet snaps") },
+                            supportingContent = {
+                                Text(
+                                    if (petSnapsAllowed) "Save encrypted photos of pets during cleaning and Find my pet"
+                                    else "Enable Pet mode and Obstacle photos first"
+                                )
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = petSnapsOn,
+                                    enabled = petSnapsAllowed,
+                                    onCheckedChange = onTogglePetSnaps,
+                                )
+                            },
+                        )
+                        HorizontalDivider(Modifier.padding(start = 16.dp))
+                    }
+                }
                 items(features, key = { it.def.id }) { f ->
                     FeatureToggleRow(f, onToggle, onChoice)
                     HorizontalDivider(Modifier.padding(start = 72.dp))
                 }
             }
         }
+    }
+    if (confirmObstaclePhotoConsent && onToggleObstaclePhotos != null) {
+        AlertDialog(
+            onDismissRequest = { confirmObstaclePhotoConsent = false },
+            title = { Text("Allow obstacle photos?") },
+            text = {
+                Text(
+                    "Turning on Obstacle photos lets the robot's onboard camera capture and store encrypted " +
+                        "photos of obstacles (and pets, when Pet snaps is enabled) on the robot during cleaning and patrol runs.\n\n" +
+                        "LocalRock only downloads these photos directly from your robot when you open them, and never uploads " +
+                        "them anywhere. Agreeing records obstacle-photo privacy consent on the robot."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmObstaclePhotoConsent = false
+                        onToggleObstaclePhotos(true, true)
+                    },
+                ) { Text("Agree & turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmObstaclePhotoConsent = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

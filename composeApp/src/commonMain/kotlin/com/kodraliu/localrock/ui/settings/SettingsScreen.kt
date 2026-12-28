@@ -247,6 +247,7 @@ private fun NotificationSettings() {
     val errors by settings.notifyErrors.collectAsState()
     val finished by settings.notifyFinished.collectAsState()
     val dock by settings.notifyDock.collectAsState()
+    val parts by settings.notifyParts.collectAsState()
     val background by settings.notifyBackground.collectAsState()
     val progress by settings.notifyProgress.collectAsState()
     val requestPermission = rememberNotificationPermissionRequest { granted ->
@@ -260,7 +261,7 @@ private fun NotificationSettings() {
     SectionLabel("Notifications")
     SwitchRow(
         title = "Robot alerts",
-        description = "Tells you when a robot gets stuck, finishes cleaning, or its dock needs attention.",
+        description = "Tells you when a robot gets stuck, finishes cleaning, needs maintenance, or its dock needs attention.",
         checked = enabled,
         onCheckedChange = { on -> if (on) requestPermission() else settings.setNotifyEnabled(false) },
     )
@@ -272,6 +273,12 @@ private fun NotificationSettings() {
         description = "Clean water empty, dirty water full, dust bag missing.",
         checked = dock,
         onCheckedChange = settings::setNotifyDock,
+    )
+    SwitchRow(
+        title = "Maintenance due",
+        description = "A brush or filter is used up, or the sensors or cleaning tray need a clean.",
+        checked = parts,
+        onCheckedChange = settings::setNotifyParts,
     )
     if (backgroundAlertsSupported) {
         SwitchRow(

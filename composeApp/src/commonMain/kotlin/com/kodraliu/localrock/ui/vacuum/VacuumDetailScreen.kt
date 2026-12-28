@@ -7,6 +7,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -142,6 +144,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -149,6 +152,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -172,6 +176,7 @@ import kotlinx.datetime.Instant
 import com.kodraliu.localrock.shared.vacuum.DockErrorCodes
 import com.kodraliu.localrock.shared.vacuum.DockSettings
 import com.kodraliu.localrock.shared.vacuum.FloorMap
+import com.kodraliu.localrock.shared.vacuum.LocalGallerySaver
 import com.kodraliu.localrock.shared.vacuum.MopRoute
 import com.kodraliu.localrock.shared.vacuum.RoomCleanMode
 import com.kodraliu.localrock.shared.vacuum.SWITCH_MAP_MODE_SMART
@@ -188,7 +193,11 @@ import com.kodraliu.localrock.shared.vacuum.roomCleanModesFor
 import com.kodraliu.localrock.shared.vacuum.washFrequencyLabel
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMapRoom
+import com.kodraliu.localrock.shared.notify.platformRobotNotifier
+import com.kodraliu.localrock.shared.notify.postPetFoundNotification
 import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
+import com.kodraliu.localrock.shared.vacuum.map.isErasedMm
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import com.kodraliu.localrock.shared.vacuum.modelSubtitle
 import com.kodraliu.localrock.shared.vacuum.map.roomAtNorm
 import com.kodraliu.localrock.ui.AppColors
@@ -306,6 +315,53 @@ fun VacuumDetailScreen(
     var sessionRoomIds by remember { mutableStateOf(emptyList<Int>()) }
     var panel by remember { mutableStateOf<DetailPanel?>(null) }
     var openObstacle by remember { mutableStateOf<MapObstacle?>(null) }
+    val petSearchActive by viewModel.repository.petSearchActive.collectAsState()
+    var petFoundAlert by remember { mutableStateOf<OpenPatrolPhoto?>(null) }
+    var openPetPhoto by remember { mutableStateOf<OpenPatrolPhoto?>(null) }
+    var seenPetPatrolTaskId by remember { mutableStateOf<Long?>(null) }
+    val patrolTaskId = parsedMap?.patrolTaskId ?: 0L
+    // Only Block 38 (BLOCK_PET_PATROL) sightings count as pet finds, so a regular Block 37 Cruise never triggers "Pet found!".
+    val petPatrolPoint = parsedMap?.petPatrolPoints?.firstOrNull()
+    LaunchedEffect(status.state, status.isPetPatrol, petSearchActive) {
+        if (status.state == VacuumStateCodes.PATROLLING && (status.isPetPatrol || petSearchActive)) {
+            petFoundAlert = null
+        }
+    }
+    LaunchedEffect(patrolTaskId, petPatrolPoint) {
+        if (seenPetPatrolTaskId == null) {
+            if (parsedMap != null) seenPetPatrolTaskId = if (petPatrolPoint != null) patrolTaskId else 0L
+            return@LaunchedEffect
+        }
+        if (patrolTaskId != 0L && patrolTaskId != seenPetPatrolTaskId && petPatrolPoint != null) {
+            seenPetPatrolTaskId = patrolTaskId
+            val pid = petPatrolPoint.photoIds.firstOrNull()?.takeIf { it.isNotBlank() }
+            val bytes = runCatching {
+                if (pid != null) viewModel.repository.fetchPatrolOriginal(patrolTaskId, petPatrolPoint.x, petPatrolPoint.y, pid)
+                else viewModel.repository.fetchPatrolThumbnails(patrolTaskId, petPatrolPoint.x, petPatrolPoint.y).first().image
+            }.getOrNull() ?: runCatching {
+                viewModel.repository.fetchPatrolThumbnails(patrolTaskId, petPatrolPoint.x, petPatrolPoint.y).first().image
+            }.getOrNull()
+            if (bytes != null) {
+                val bmp = runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+                if (bmp != null) {
+                    petFoundAlert = OpenPatrolPhoto(
+                        taskId = patrolTaskId,
+                        point = petPatrolPoint,
+                        photoId = pid,
+                        initialBitmap = bmp,
+                        initialBytes = bytes,
+                    )
+                }
+                postPetFoundNotification(
+                    notifyEnabled = viewModel.notifyEnabled.value,
+                    notifier = platformRobotNotifier(),
+                    duid = viewModel.duid,
+                    deviceName = viewModel.deviceName,
+                    imageBytes = bytes,
+                )
+            }
+        }
+    }
     val twoPane = LocalWindowLayout.current.twoPane
     BackHandler(enabled = twoPane && sidePaneShowsPanel(panel)) { panel = null }
     val routines by viewModel.routines.collectAsState()
@@ -395,15 +451,43 @@ fun VacuumDetailScreen(
     }
 
     if (confirmFindPet) {
+        val robotSettings by viewModel.repository.robotSettings.collectAsState()
+        LaunchedEffect(Unit) { runCatching { viewModel.repository.fetchRobotSettings() } }
+        val needsPetMode = robotSettings.cameraStatus != null && !robotSettings.petModeEnabled
+        val willSavePhotos = robotSettings.cameraStatus == null ||
+            robotSettings.petSnapsEnabled ||
+            (needsPetMode && robotSettings.obstaclePhotosEnabled)
         AlertDialog(
             onDismissRequest = { confirmFindPet = false },
             title = { Text("Find my pet?") },
-            text = { Text("The robot leaves its dock and patrols the home with its camera. It can only start while docked and not cleaning.") },
+            text = {
+                Text(
+                    buildString {
+                        if (needsPetMode) {
+                            append("Pet mode (I have pets) is currently off — starting will turn Pet mode on so the robot looks for pets. ")
+                        } else {
+                            append("The robot leaves its dock and searches the home with its camera. ")
+                        }
+                        if (cameraAvailable) {
+                            append("You can watch the patrol live in Video while it shows \"Searching for pets\". ")
+                        }
+                        if (willSavePhotos) {
+                            append("When it spots a pet, you'll be alerted here and the photo will appear under History → Cruise. ")
+                        } else {
+                            append("Turn on Obstacle photos and Pet snaps in Settings → Obstacle avoidance if you also want it to save a photo when it spots a pet. ")
+                        }
+                        append("It can only start while docked and not cleaning.")
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmFindPet = false
-                    viewModel.run("Looking for your pet") { it.startPetSearch() }
-                }) { Text("Start") }
+                    viewModel.run("Looking for your pet") {
+                        if (needsPetMode) it.setPetModeEnabled(true)
+                        it.startPetSearch()
+                    }
+                }) { Text(if (needsPetMode) "Enable & Start" else "Start") }
             },
             dismissButton = { TextButton(onClick = { confirmFindPet = false }) { Text("Cancel") } },
         )
@@ -508,6 +592,7 @@ fun VacuumDetailScreen(
                     supportsSmartPlan = supportsSmartPlan,
                     supportsVacuumThenMop = supportsVacuumThenMop,
                     supportsCleanEfficiency = supportsCleanEfficiency,
+                    supportsDeepRoute = viewModel.supportsDeepRoute,
                     rooms = parsedMap?.rooms ?: emptyList(),
                     roomCleanModes = roomCleanModes,
                     roomModesLoaded = roomModesLoaded,
@@ -616,8 +701,50 @@ fun VacuumDetailScreen(
 
     // Status + controls live in one band so the phone and two-pane layouts cannot silently diverge.
     val ControlBand: @Composable () -> Unit = {
+        petFoundAlert?.let { alert ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clickable { openPetPhoto = alert },
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Row(
+                    Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        bitmap = alert.initialBitmap,
+                        contentDescription = "Pet found photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 72.dp, height = 54.dp)
+                            .clip(MaterialTheme.shapes.medium),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Pet found!",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Text(
+                            if (LocalGallerySaver.isSupported) "Tap to view full-screen or save" else "Tap to view full-screen",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                    IconButton(onClick = { petFoundAlert = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
+        }
         StatusBar(
             status = status,
+            petSearchActive = petSearchActive,
             cleanProgress = cleanProgress,
             lastCleanArea = lastCleanArea,
             onHistory = onHistory,
@@ -772,6 +899,14 @@ fun VacuumDetailScreen(
         ModalBottomSheet(onDismissRequest = { openObstacle = null }) {
             ObstacleSheetContent(obstacle, loadPhoto = { viewModel.repository.fetchObstaclePhoto(it) })
         }
+    }
+
+    openPetPhoto?.let { photo ->
+        FullScreenPatrolPhotoDialog(
+            photo = photo,
+            loadOriginal = { taskId, x, y, photoId -> viewModel.repository.fetchPatrolOriginal(taskId, x, y, photoId) },
+            onDismiss = { openPetPhoto = null },
+        )
     }
 
     if (!twoPane) panel?.let { current ->
@@ -1035,8 +1170,6 @@ private fun SessionRoomsBadge(roomNames: List<String>, modifier: Modifier = Modi
 
 // Stylised, not to scale: tall enough that walls read as walls instead of thin borders.
 private const val WALL_HEIGHT_CELLS = 7f
-private const val MIN_ZOOM = 0.4f
-private const val MAX_ZOOM = 8f
 // Degrees of tilt per screen pixel two fingers are dragged vertically; a full-screen drag is about 70°.
 private const val TILT_DEGREES_PER_PX = 0.05f
 
@@ -1064,7 +1197,7 @@ private val LABEL_PILL_FLAT = Color.White.copy(alpha = 0.8f)
 private val LABEL_PILL_3D = Color.Black.copy(alpha = 0.6f)
 
 @Composable
-private fun VacuumMapImage(
+internal fun VacuumMapImage(
     map: ParsedMap,
     selectedRoomIds: List<Int>,
     onRoomTap: (Int) -> Unit,
@@ -1149,26 +1282,22 @@ private fun VacuumMapImage(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .onMouseWheelZoom(identity, is3D) { cursor, factor, view ->
+                    // The pinch zoom below, driven by the wheel about the cursor.
+                    val fit = drawn.forHitTest { currentViewFor(view.width, view.height) }.k / mapViewport.zoom
+                    mapViewport.zoomAbout(cursor, factor, Offset.Zero, view, fit)
+                }
                 .pointerInput(identity, is3D) {
                     // Pinch zooms about the fingers. In 3D the model behaves like a maps app's 3D
                     // view: one finger moves it, a two-finger twist turns it to any heading, and two
                     // fingers dragged up or down together tip the camera. The flat map keeps the
                     // heading chosen with the rotate button, and two fingers pan it.
                     detectMapGestures { centroid, panChange, zoomChange, rotation, fingers ->
-                        val newZoom = (mapViewport.zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
                         val tilting = is3D && isTiltDrag(fingers, panChange, zoomChange, rotation)
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        // The pan is kept in units of the framed view; this works in pixels and converts back.
-                        val fit = drawn.forHitTest { currentViewFor(size.width.toFloat(), size.height.toFloat()) }.k / mapViewport.zoom
-                        val panPx = mapViewport.pan * fit
-                        val moved = (centroid - center) - ((centroid - center) - panPx) * (newZoom / mapViewport.zoom) +
-                            (if (tilting) Offset.Zero else panChange)
-                        // Loose clamp so the plan can't be flung entirely out of reach.
-                        mapViewport.pan = Offset(
-                            moved.x.coerceIn(-size.width.toFloat(), size.width.toFloat()),
-                            moved.y.coerceIn(-size.height.toFloat(), size.height.toFloat()),
-                        ) / fit
-                        mapViewport.zoom = newZoom
+                        val view = size.toSize()
+                        // The pan is kept in units of the framed view; zoomAbout works in pixels and converts back.
+                        val fit = drawn.forHitTest { currentViewFor(view.width, view.height) }.k / mapViewport.zoom
+                        mapViewport.zoomAbout(centroid, zoomChange, if (tilting) Offset.Zero else panChange, view, fit)
                         if (is3D && rotation != 0f) currentOnYawBy(rotation)
                         // Dragging up tips the camera toward the horizon, as in a maps app.
                         if (tilting && panChange.y != 0f) currentOnTiltBy(-panChange.y * TILT_DEGREES_PER_PX)
@@ -1353,6 +1482,7 @@ private fun MapEmptyState(busy: Boolean, onLoadMap: () -> Unit, onRecover: () ->
 @Composable
 private fun StatusBar(
     status: VacuumStatus,
+    petSearchActive: Boolean,
     cleanProgress: CleanProgress,
     lastCleanArea: Long?,
     onHistory: () -> Unit,
@@ -1376,6 +1506,7 @@ private fun StatusBar(
     val headline = when {
         errorCode != 0 -> VacuumErrorCodes.describe(errorCode)
         drying -> dryingLabel(status.remainingDryTimeSec)
+        status.state == VacuumStateCodes.PATROLLING && (status.isPetPatrol || petSearchActive) -> "Searching for pets"
         else -> stateLabel(status.state)
     }
     val headlineColor = when {
@@ -1755,6 +1886,7 @@ private fun CleaningModeSheetContent(
     supportsSmartPlan: Boolean,
     supportsVacuumThenMop: Boolean,
     supportsCleanEfficiency: Boolean,
+    supportsDeepRoute: Boolean,
     rooms: List<ParsedMapRoom>,
     roomCleanModes: List<RoomCleanMode>,
     roomModesLoaded: Boolean?,
@@ -1812,7 +1944,7 @@ private fun CleaningModeSheetContent(
             }
         } else if (perRoom) {
             if (roomModesLoaded == true) {
-                RoomCleanModesEditor(rooms, roomCleanModes, busy, onSaveRoomModes)
+                RoomCleanModesEditor(rooms, roomCleanModes, busy, supportsDeepRoute, onSaveRoomModes)
             } else {
                 Text(
                     if (roomModesLoaded == null) "Reading the room settings from the robot."
@@ -1865,9 +1997,10 @@ private fun CleaningModeSheetContent(
                         ModeOptionSelector("Water flow", options.map { it.second }, options.indexOfFirst { it.first == WaterBoxMode.normalize(currentWaterMode) }, !busy) { onWaterModeSelected(options[it].first) }
                     }
                     val route = @Composable {
+                        val baseOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
                         val options = if (selectedTab == 3 && !supportsCleanEfficiency) {
-                            ROUTE_OPTIONS.filter { it.first == MopRoute.STANDARD || it.first == MopRoute.FAST }
-                        } else ROUTE_OPTIONS
+                            baseOptions.filter { it.first == MopRoute.STANDARD || it.first == MopRoute.FAST }
+                        } else baseOptions
                         ModeOptionSelector("Route", options.map { it.second }, options.indexOfFirst { it.first == currentRoute }, !busy) { onRouteSelected(options[it].first) }
                     }
 
@@ -1908,8 +2041,10 @@ private fun RoomCleanModesEditor(
     rooms: List<ParsedMapRoom>,
     stored: List<RoomCleanMode>,
     busy: Boolean,
+    supportsDeepRoute: Boolean,
     onSave: (List<RoomCleanMode>) -> Unit,
 ) {
+    val routeOptions = if (supportsDeepRoute) ROUTE_OPTIONS else ROUTE_OPTIONS.filter { it.first != MopRoute.DEEP }
     val saved = remember(rooms, stored) { roomCleanModesFor(rooms.map { it.id }, stored) }
     var draft by remember(saved) { mutableStateOf(saved) }
     var openSegment by remember { mutableStateOf<Int?>(null) }
@@ -1963,8 +2098,8 @@ private fun RoomCleanModesEditor(
                             update(mode.copy(fanPower = fan, waterBoxMode = water, mopMode = route))
                         }
                         if (mode.waterBoxMode != WaterBoxMode.OFF) {
-                            ModeOptionSelector("Route", ROUTE_OPTIONS.map { it.second }, ROUTE_OPTIONS.indexOfFirst { it.first == mode.mopMode }, !busy) {
-                                update(mode.copy(mopMode = ROUTE_OPTIONS[it].first))
+                            ModeOptionSelector("Route", routeOptions.map { it.second }, routeOptions.indexOfFirst { it.first == mode.mopMode }, !busy) {
+                                update(mode.copy(mopMode = routeOptions[it].first))
                             }
                         }
                     }
@@ -2751,30 +2886,97 @@ private fun SavedMapPreview(label: String, map: ParsedMap?, failed: Boolean, mod
     }
 }
 
+/**
+ * The [MapView] matching [SavedMapImage]'s cropped and centred floor plan, so obstacle badges and tap
+ * hit-testing go through the exact same [drawObstacles] and [obstacleAt] path as the live map.
+ */
+internal fun savedMapView(
+    bounds: MapContentBounds,
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    canvasW: Float,
+    canvasH: Float,
+    rotationDegrees: Int,
+): MapView {
+    val usable = bounds.isUsable
+    val srcLeft = (if (usable) bounds.left * bitmapWidth else 0f).toInt()
+    val srcTop = (if (usable) bounds.top * bitmapHeight else 0f).toInt()
+    val srcW = (if (usable) bounds.width * bitmapWidth else bitmapWidth.toFloat()).toInt().coerceAtLeast(1)
+    val srcH = (if (usable) bounds.height * bitmapHeight else bitmapHeight.toFloat()).toInt().coerceAtLeast(1)
+    val sideways = rotationDegrees % 180 != 0
+    val scale = minOf(
+        canvasW / (if (sideways) srcH else srcW).toFloat(),
+        canvasH / (if (sideways) srcW else srcH).toFloat(),
+    )
+    return MapView(
+        canvasW = canvasW,
+        canvasH = canvasH,
+        centerX = srcLeft + srcW / 2f,
+        centerY = srcTop + srcH / 2f,
+        k = scale,
+        pan = Offset.Zero,
+        yawDegrees = rotationDegrees.toFloat(),
+        squash = 1f,
+    )
+}
+
 /** The floor plan of [map], cut to the part that holds floor and fitted into the space. */
 @Composable
-internal fun SavedMapImage(map: ParsedMap, modifier: Modifier = Modifier, rotationDegrees: Int = 0) {
+internal fun SavedMapImage(
+    map: ParsedMap,
+    modifier: Modifier = Modifier,
+    rotationDegrees: Int = 0,
+    showObstacles: Boolean = false,
+    onObstacleTap: ((MapObstacle) -> Unit)? = null,
+) {
     val bitmap = rememberMapBitmap(map)
     val bounds = remember(map) { map.contentBoundsNorm() }
-    Canvas(modifier) {
+    val obstacleIcons = if (showObstacles) rememberObstacleIcons() else emptyMap()
+    val cellScale = bitmap.width / map.width.coerceAtLeast(1).toFloat()
+    val currentOnObstacleTap by rememberUpdatedState(onObstacleTap)
+    val hasObstacles = remember(map, showObstacles) {
+        showObstacles && map.obstacles.any { !map.isErasedMm(it.x, it.y) }
+    }
+    val tapMod = if (hasObstacles && onObstacleTap != null) {
+        modifier.pointerInput(map, bounds, bitmap.width, bitmap.height, rotationDegrees) {
+            detectTapGestures { tap ->
+                val view = savedMapView(
+                    bounds, bitmap.width, bitmap.height,
+                    size.width.toFloat(), size.height.toFloat(), rotationDegrees,
+                )
+                map.obstacleAt(tap, view, cellScale, 20.dp.toPx())
+                    ?.let { currentOnObstacleTap?.invoke(it) }
+            }
+        }
+    } else {
+        modifier
+    }
+    Canvas(tapMod) {
         val usable = bounds.isUsable
-        val srcLeft = if (usable) bounds.left * bitmap.width else 0f
-        val srcTop = if (usable) bounds.top * bitmap.height else 0f
-        val srcW = (if (usable) bounds.width * bitmap.width else bitmap.width.toFloat()).coerceAtLeast(1f)
-        val srcH = (if (usable) bounds.height * bitmap.height else bitmap.height.toFloat()).coerceAtLeast(1f)
+        val srcLeft = (if (usable) bounds.left * bitmap.width else 0f).toInt()
+        val srcTop = (if (usable) bounds.top * bitmap.height else 0f).toInt()
+        val srcW = (if (usable) bounds.width * bitmap.width else bitmap.width.toFloat()).toInt().coerceAtLeast(1)
+        val srcH = (if (usable) bounds.height * bitmap.height else bitmap.height.toFloat()).toInt().coerceAtLeast(1)
         val sideways = rotationDegrees % 180 != 0
-        val scale = minOf(size.width / (if (sideways) srcH else srcW), size.height / (if (sideways) srcW else srcH))
+        val scale = minOf(
+            size.width / (if (sideways) srcH else srcW).toFloat(),
+            size.height / (if (sideways) srcW else srcH).toFloat(),
+        )
         val dstW = srcW * scale
         val dstH = srcH * scale
         rotate(rotationDegrees.toFloat()) {
             drawImage(
                 image = bitmap,
-                srcOffset = IntOffset(srcLeft.toInt(), srcTop.toInt()),
-                srcSize = IntSize(srcW.toInt(), srcH.toInt()),
+                srcOffset = IntOffset(srcLeft, srcTop),
+                srcSize = IntSize(srcW, srcH),
                 dstOffset = IntOffset(((size.width - dstW) / 2).toInt(), ((size.height - dstH) / 2).toInt()),
                 dstSize = IntSize(dstW.toInt(), dstH.toInt()),
                 filterQuality = FilterQuality.Low,
             )
+        }
+        if (hasObstacles) {
+            val view = savedMapView(bounds, bitmap.width, bitmap.height, size.width, size.height, rotationDegrees)
+            drawObstacles(map, view, cellScale, obstacleIcons)
         }
     }
 }
@@ -2922,6 +3124,7 @@ private fun stateTint(state: Int?): Color = when (state) {
     VacuumStateCodes.STARTING, VacuumStateCodes.MANUAL_MODE,
     VacuumStateCodes.REMOTE_CONTROL_ACTIVE, VacuumStateCodes.PAUSED,
     VacuumStateCodes.RETURNING_HOME, VacuumStateCodes.DOCKING,
-    VacuumStateCodes.GOING_TO_TARGET, VacuumStateCodes.MAPPING -> MaterialTheme.colorScheme.primary
+    VacuumStateCodes.GOING_TO_TARGET, VacuumStateCodes.MAPPING,
+    VacuumStateCodes.PATROLLING -> MaterialTheme.colorScheme.primary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }

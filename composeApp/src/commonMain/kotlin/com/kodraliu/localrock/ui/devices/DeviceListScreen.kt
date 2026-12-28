@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,7 @@ import com.kodraliu.localrock.shared.device.Reachability
 import com.kodraliu.localrock.shared.model.Device
 import com.kodraliu.localrock.shared.vacuum.productDisplayName
 import com.kodraliu.localrock.shared.onboarding.vacuumPairingSupported
+import com.kodraliu.localrock.shared.notify.RobotProblem
 import com.kodraliu.localrock.ui.AppColors
 import com.kodraliu.localrock.ui.icons.RobotVacuum
 
@@ -75,6 +78,7 @@ fun DeviceListScreen(
     val unpaired by viewModel.unpaired.collectAsState()
     val products by viewModel.productsByDuid.collectAsState()
     val reachability by viewModel.reachability.collectAsState()
+    val problems by viewModel.problems.collectAsState()
     val refreshing by viewModel.refreshing.collectAsState()
     val error by viewModel.error.collectAsState()
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -162,6 +166,7 @@ fun DeviceListScreen(
                                 device = device,
                                 model = productDisplayName(products[device.duid]).orEmpty(),
                                 reachability = reachability[device.duid],
+                                problem = problems[device.duid],
                                 unpaired = device.duid in unpaired && vacuumPairingSupported,
                                 onClick = { if (device.duid in unpaired && vacuumPairingSupported) onPairDevice(device.duid) else onDeviceClick(device) },
                             )
@@ -262,7 +267,15 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun DeviceCard(device: Device, model: String, reachability: Reachability?, unpaired: Boolean, onClick: () -> Unit) {
+private fun DeviceCard(
+    device: Device,
+    model: String,
+    reachability: Reachability?,
+    unpaired: Boolean,
+    /** What is wrong with the robot right now, or null. */
+    problem: RobotProblem?,
+    onClick: () -> Unit,
+) {
     // Without a local key there is nothing to talk to, so say that instead of silently ignoring taps.
     val notPaired = device.localKey == null
     // The robot's own answer wins; the server's flag is only used when the robot could not be asked.
@@ -301,8 +314,12 @@ private fun DeviceCard(device: Device, model: String, reachability: Reachability
             // A per-robot state badge is more useful here than repeating the app icon on every row.
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = if (online && !notPaired && !unpaired) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHighest,
+                color = when {
+                    problem?.urgent == true -> MaterialTheme.colorScheme.errorContainer
+                    problem != null -> UPKEEP_CONTAINER
+                    online && !notPaired && !unpaired -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                },
                 modifier = Modifier.size(48.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -310,8 +327,12 @@ private fun DeviceCard(device: Device, model: String, reachability: Reachability
                         RobotVacuum,
                         contentDescription = null,
                         modifier = Modifier.size(26.dp),
-                        tint = if (online && !notPaired && !unpaired) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            problem?.urgent == true -> MaterialTheme.colorScheme.onErrorContainer
+                            problem != null -> ON_UPKEEP_CONTAINER
+                            online && !notPaired && !unpaired -> MaterialTheme.colorScheme.onPrimaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
             }
@@ -340,6 +361,27 @@ private fun DeviceCard(device: Device, model: String, reachability: Reachability
                         color = statusColor,
                     )
                 }
+                if (problem != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            if (problem.urgent) Icons.Default.ErrorOutline else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (problem.urgent) MaterialTheme.colorScheme.error else AppColors.Warn,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            problem.text,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            // Orange text is hard to read on the card, so only the icon carries it.
+                            color = if (problem.urgent) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
                 if (unpaired) {
                     Text(
                         "This robot has never connected to your server. Tap to pair it.",
@@ -364,3 +406,7 @@ private fun DeviceCard(device: Device, model: String, reachability: Reachability
         }
     }
 }
+
+/** The same amber as a warning banner, so a dock that needs upkeep reads the same in both places. */
+private val UPKEEP_CONTAINER = Color(0xFFFFE0B2)
+private val ON_UPKEEP_CONTAINER = Color(0xFF5C3A00)

@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import okio.use
 
 class PatrolPhotoTest {
     private val key = JsonObject(mapOf("e" to JsonPrimitive("10001"), "n" to JsonPrimitive("abcd")))

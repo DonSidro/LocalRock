@@ -1,7 +1,17 @@
 package com.kodraliu.localrock.shared.vacuum
 
+import com.kodraliu.localrock.shared.device.DeviceApiException
+import com.kodraliu.localrock.shared.schedule.ScheduleEnablement
+import com.kodraliu.localrock.shared.schedule.ScheduleException
+import com.kodraliu.localrock.shared.schedule.ServerJobCreation
+import com.kodraliu.localrock.shared.schedule.ServerJobDeletion
+import com.kodraliu.localrock.shared.schedule.nativeTimerState
+import com.kodraliu.localrock.shared.schedule.NativeTimerRestoration
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.kodraliu.localrock.shared.model.Room
 import com.kodraliu.localrock.shared.mqtt.MqttClient
+import com.kodraliu.localrock.shared.mqtt.MqttClientException
 import com.kodraliu.localrock.shared.mqtt.MqttTopics
 import com.kodraliu.localrock.shared.protocol.V1Response
 import com.kodraliu.localrock.shared.protocol.saveDebugBlob
@@ -16,10 +26,13 @@ import com.kodraliu.localrock.shared.vacuum.map.parseB01Map
 import com.kodraliu.localrock.shared.vacuum.map.parseLegacyMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +46,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.TimeZone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -56,6 +71,7 @@ class VacuumRepository(
     private val nowEpochSeconds: () -> Int,
     private val pollIntervalMs: Long = 5_000L,
     private val demo: Boolean = false,
+    private val scheduleMirror: ScheduleMirror? = null,
 ) {
     val session: VacuumSession = VacuumSession(
         localKey = localKey,
@@ -202,6 +218,11 @@ class VacuumRepository(
     }
     private var dpsJob: Job? = null
     private var mapPollJob: Job? = null
+    private var reconnectJob: Job? = null
+    @kotlin.concurrent.Volatile
+    private var activeMapPollFetch: Job? = null
+    private val statusPollWake = Channel<Unit>(Channel.CONFLATED)
+    private val mapPollWake = Channel<Unit>(Channel.CONFLATED)
     private var floorSwitchRefreshJob: Job? = null
     private val _floorSwitchLoading = MutableStateFlow(false)
     /** True after a map switch while the robot may still be sending the previous map (#54). */
@@ -223,6 +244,21 @@ class VacuumRepository(
                 _status.update { it.applyDpsPush(dps) }
             }
         }
+        var sawConnected = mqttClient.connected.value
+        var needsRefresh = false
+        reconnectJob = scope.launch {
+            mqttClient.connected.collect { up ->
+                if (up) {
+                    if (needsRefresh) {
+                        needsRefresh = false
+                        requestImmediateRefresh()
+                    }
+                    sawConnected = true
+                } else if (sawConnected) {
+                    needsRefresh = true
+                }
+            }
+        }
         pollJob = scope.launch {
 
             var consecutiveFailures = 0
@@ -230,6 +266,7 @@ class VacuumRepository(
                 // While the link is (re)connecting a request fails at once. Wait for it instead,
                 // so the first status goes out the moment it is up.
                 mqttClient.connected.first { it }
+                statusPollWake.tryReceive()
                 runCatching { session.ensureSubscribed() }
                 runCatching { session.getStatus() }
                     .onSuccess { fresh ->
@@ -262,27 +299,50 @@ class VacuumRepository(
                             consecutiveFailures = 0
                         }
                     }
-                delay(pollIntervalMs)
+                withTimeoutOrNull(pollIntervalMs) { statusPollWake.receive() }
             }
         }
         mapPollJob = scope.launch {
             var loaded = false
             while (isActive) {
                 mqttClient.connected.first { it }
-                runCatching { fetchMap() }
-                    .onSuccess { loaded = true }
-                    .onFailure { println("[VacLocal] fetchMap FAILED: ${it::class.simpleName}: ${it.message}") }
-                // Until a map has arrived, ask again soon: sitting out the idle minute after a
-                // failed first request left the screen without a map for up to two minutes.
-                waitForNextMapPoll(
-                    when {
-                        !loaded -> MAP_RETRY_MS
-                        _status.value.state in ACTIVE_STATES -> MAP_FAST_POLL_MS
-                        else -> MAP_IDLE_POLL_MS
+                mapPollWake.tryReceive()
+                var ok = false
+                var interrupted = false
+                val fetch = launch(start = CoroutineStart.LAZY) {
+                    try {
+                        fetchMap()
+                        loaded = true
+                        ok = true
+                    } catch (e: TimeoutCancellationException) {
+                        println("[VacLocal] fetchMap FAILED: ${e::class.simpleName}: ${e.message}")
+                    } catch (e: CancellationException) {
+                        interrupted = true
+                        throw e
+                    } catch (e: Throwable) {
+                        println("[VacLocal] fetchMap FAILED: ${e::class.simpleName}: ${e.message}")
                     }
-                )
+                }
+                activeMapPollFetch = fetch
+                try {
+                    fetch.start()
+                    fetch.join()
+                } finally {
+                    if (activeMapPollFetch === fetch) activeMapPollFetch = null
+                }
+                waitForNextMapPoll(loaded = loaded, lastFailed = !ok && !interrupted)
             }
         }
+    }
+
+    /**
+     * Cut the current status and map poll waits short so returning to the foreground or recovering
+     * from an MQTT drop updates the screen at once instead of sitting out the idle 60s window.
+     */
+    fun requestImmediateRefresh() {
+        if (demo) return
+        statusPollWake.trySend(Unit)
+        mapPollWake.trySend(Unit)
     }
 
 
@@ -298,18 +358,41 @@ class VacuumRepository(
         liveMapViewers = (liveMapViewers + if (on) 1 else -1).coerceAtLeast(0)
     }
 
-    private suspend fun waitForNextMapPoll(normalMs: Long) {
+    private suspend fun waitForNextMapPoll(loaded: Boolean, lastFailed: Boolean) {
+        val startedActive = _status.value.state in ACTIVE_STATES
         var waited = 0L
         while (true) {
-            val live = liveMapViewers > 0 && _status.value.state in ACTIVE_STATES
+            if (mapPollWake.tryReceive().isSuccess) break
+            val active = _status.value.state in ACTIVE_STATES
+            // A robot that started cleaning while this loop was sleeping out the idle minute
+            // should get a live map right away.
+            if (!startedActive && active) break
+            val normalMs = mapPollNormalIntervalMs(loaded = loaded, lastFailed = lastFailed, active = active)
+            val live = liveMapViewers > 0 && active
             if (waited >= mapPollIntervalMs(live, normalMs)) break
-            delay(250)
+            if (withTimeoutOrNull(250) { mapPollWake.receive() } != null) break
             waited += 250
         }
     }
 
     suspend fun forceReconnect() {
         runCatching { mqttClient.forceReconnect() }
+    }
+
+    /**
+     * Tear down a wedged connection (or cut reconnect backoff short) and wait for the new link.
+     * Waits briefly for the supervisor to notice the teardown so callers don't observe the old
+     * `connected == true` state before the fresh socket is up.
+     */
+    suspend fun reconnectAndAwait(timeoutMs: Long = 10_000L): Boolean {
+        if (demo) return true
+        if (mqttClient.connected.value) {
+            runCatching { mqttClient.forceReconnect() }
+            withTimeoutOrNull(RECONNECT_DROP_WAIT_MS) { mqttClient.connected.first { !it } }
+        } else {
+            mqttClient.retryNow()
+        }
+        return withTimeoutOrNull(timeoutMs) { mqttClient.connected.first { it } } != null
     }
 
 
@@ -322,8 +405,10 @@ class VacuumRepository(
     }
 
     fun detach() {
+        reconnectJob?.cancel(); reconnectJob = null
         pollJob?.cancel(); pollJob = null
         dpsJob?.cancel(); dpsJob = null
+        activeMapPollFetch?.cancel(); activeMapPollFetch = null
         mapPollJob?.cancel(); mapPollJob = null
         floorSwitchRefreshJob?.cancel(); floorSwitchRefreshJob = null
         floorSwitchGeneration++
@@ -519,14 +604,7 @@ class VacuumRepository(
     }
 
     suspend fun fetchConsumableStatus() {
-        val resp = session.getConsumableStatus()
-        val result = resp.result ?: return
-        val obj: JsonObject = when (result) {
-            is JsonArray -> result.firstOrNull()?.jsonObject ?: return
-            is JsonObject -> result
-            else -> return
-        }
-        _consumableStatus.value = ConsumableJson.decodeFromJsonElement(ConsumableStatus.serializer(), obj)
+        _consumableStatus.value = ConsumableStatus.parse(session.getConsumableStatus().result) ?: return
     }
 
 
@@ -1038,38 +1116,360 @@ class VacuumRepository(
         runCatching { rooms() }
     }
 
-    suspend fun fetchTimers() {
-        val resp = session.getTimer()
-        val result = resp.result ?: return
-        if (result !is JsonArray) return
-        val parsed = result.mapNotNull { entry ->
-            if (entry !is JsonArray || entry.size < 3) return@mapNotNull null
-            val id = entry[0].jsonPrimitive.contentOrNull ?: return@mapNotNull null
-            val enabled = entry[1].jsonPrimitive.contentOrNull == "on"
-            val details = runCatching { entry[2].jsonArray }.getOrNull() ?: return@mapNotNull null
-            val cron = details.firstOrNull()?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            parseCronTimer(id, enabled, cron)
-        }
-        _timers.value = parsed
+    // Cached per repository instance (one per robot session) once read, since it does not change
+    // for a given robot's account binding. null means not yet read.
+    private var serverTimerPreferred: Boolean? = null
+
+    /**
+     * Whether this robot expects get/set/upd/del_server_timer instead of legacy get/set/upd/del_timer,
+     * decided the same way the official app decides it; see [usesServerTimer]. Defaults to legacy,
+     * the long-established fallback, when the robot's answer can't be read. A write that comes back
+     * `-10005` is still handled as a one-off protocol switch by the caller, since a robot can be more
+     * lenient than this flag promises.
+     */
+    private suspend fun prefersServerTimer(): Boolean {
+        serverTimerPreferred?.let { return it }
+        val detected = runCatching { session.getInitStatus() }.getOrNull()
+            ?.result?.let { usesServerTimer(it) } ?: false
+        serverTimerPreferred = detected
+        return detected
     }
 
-    suspend fun createTimer(hour: Int, minute: Int, weekdays: Set<Int>): CleanTimer {
-        val id = nowEpochSeconds().toString()
-        val cron = buildCron(minute, hour, weekdays)
-        session.setTimer(id, enabled = true, cron = cron).requireOk("set_timer")
-        val timer = CleanTimer(id = id, enabled = true, hour = hour, minute = minute, weekdays = weekdays)
+    private fun RobotCommandException.isTimerTypeMismatch(): Boolean = isTimerTypeError(error)
+
+    /** The day a one-time schedule at [hour]:[minute] runs on, in the phone's own timezone. */
+    private fun nextOccurrence(hour: Int, minute: Int): TimerDate =
+        nextTimerDate(nowEpochSeconds().toLong(), TimeZone.currentSystemDefault(), hour, minute)
+
+    /** A server_timer id is a millisecond timestamp, confirmed live; legacy ones are second-based. */
+    private fun newTimerId(useServerTimer: Boolean): String =
+        if (useServerTimer) (nowEpochSeconds().toLong() * 1000 + kotlin.random.Random.nextInt(1000)).toString() else nowEpochSeconds().toString()
+
+    private suspend fun saveTimerEntry(
+        useServerTimer: Boolean,
+        id: String,
+        cron: String,
+        enabled: Boolean,
+        settings: TimerSettings,
+    ) {
+        if (useServerTimer) {
+            val existing = session.getServerTimer().also { it.requireOk("get_server_timer") }.result
+            if (nativeTimerState(existing, id) != "Missing") throw ScheduleException("Native timer ID already exists or could not be checked. No timer was overwritten.")
+            // The robot refuses a server_timer entry that leaves any field out ("Param error"); the
+            // official app always sends every one, so what the schedule leaves open is filled in.
+            session.setServerTimer(id, cron, settings.completedForServerTimer()).requireOk("set_server_timer")
+        } else {
+            session.setTimer(id, enabled = enabled, cron = cron, settings = settings).requireOk("set_timer")
+        }
+    }
+
+    private val scheduleWrites = Mutex()
+    private suspend fun <T> scheduleWrite(action: suspend () -> T): T {
+        if (!scheduleWrites.tryLock()) throw ScheduleException("A schedule save is already in progress. No additional write was sent.")
+        try { return action() }
+        catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw ScheduleException("Schedule request timed out. Its final state is unconfirmed; refresh before retrying. No automatic retry was sent.")
+        } finally { scheduleWrites.unlock() }
+    }
+
+    private val scheduleEnablement by lazy {
+        ScheduleEnablement(
+            readJobs = { requireNotNull(scheduleMirror).list(duid) },
+            writeJob = { job, patch -> requireNotNull(scheduleMirror).update(duid, job.id, patch) },
+            readTimers = { session.getServerTimer().also { it.requireOk("get_server_timer") }.result },
+            writeTimer = { name, enabled -> session.updServerTimer(name, enabled).requireOk("upd_server_timer") },
+        )
+    }
+
+    /** Only an unavailable collection permits legacy fallback; an empty jobs list does not. */
+    suspend fun fetchTimers() {
+        _timers.value = loadScheduleList(
+            readJobs = if (scheduleMirror != null && !demo) ({
+                val jobs = scheduleMirror.list(duid).map { it.toCleanTimer() }
+                // A legacy-protocol robot keeps its own timers that no server job mirrors; list them too.
+                listWithRobotTimers(jobs, _timers.value) {
+                    if (prefersServerTimer()) emptyList()
+                    else session.getTimer().also { it.requireOk("get_timer") }.let { parseTimerList(it.result) }
+                }
+                    .sortedWith(compareBy<CleanTimer> { it.hour }.thenBy { it.minute }.thenBy { it.id })
+            }) else null,
+            readLegacy = {
+                val resp = session.getTimer()
+                resp.requireOk("get_timer")
+                parseTimerList(resp.result)
+            },
+        )
+    }
+
+    suspend fun nativeScheduleState(timer: CleanTimer): String {
+        val job = timer.serverJob ?: return "Not checked"
+        val name = job.nativeName ?: return "No native timer reference"
+        val reply = session.getServerTimer()
+        reply.requireOk("get_server_timer")
+        return nativeTimerState(reply.result, name)
+    }
+
+    /** Server schedules whose robot timer is gone (for example after re-pairing); empty when the robot cannot say. */
+    suspend fun missingNativeTimers(timers: List<CleanTimer>): List<CleanTimer> {
+        val linked = timers.filter { !it.serverJob?.nativeName.isNullOrBlank() }
+        if (linked.isEmpty()) return emptyList()
+        val reply = runCatching { session.getServerTimer() }.getOrNull()?.takeIf { it.error == null } ?: return emptyList()
+        return linked.filter { nativeTimerState(reply.result, requireNotNull(it.serverJob?.nativeName)) == "Missing" }
+    }
+
+    /** Puts back a server schedule's robot timer that went missing (for example after re-pairing), then verifies it. */
+    suspend fun restoreNativeTimer(timer: CleanTimer): String = scheduleWrite {
+        val job = timer.serverJob ?: throw ScheduleException("This is not a server schedule.")
+        val mirror = scheduleMirror ?: throw ScheduleException("Server schedules are unavailable; nothing was restored.")
+        NativeTimerRestoration(
+            readJobs = { mirror.list(duid) },
+            readTimers = { session.getServerTimer().also { it.requireOk("get_server_timer") }.result },
+            createTimer = { name, cron, settings ->
+                session.setServerTimer(name, cron, parseTimerSettings(settings).copy(serverTimerId = null).completedForServerTimer())
+                    .requireOk("set_server_timer")
+            },
+            writeTimer = { name, enabled -> session.updServerTimer(name, enabled).requireOk("upd_server_timer") },
+            writeJob = { current, patch -> mirror.update(duid, current.id, patch) },
+            isRefusal = { it is RobotCommandException },
+        ).restore(job).also { runCatching { fetchTimers() } }
+    }
+
+    suspend fun createTimer(hour: Int, minute: Int, weekdays: Set<Int>, settings: TimerSettings = TimerSettings(), once: Boolean = false): CleanTimer =
+        scheduleWrite { createTimerInternal(hour, minute, weekdays, settings, once) }
+
+    private suspend fun createTimerInternal(
+        hour: Int,
+        minute: Int,
+        weekdays: Set<Int>,
+        settings: TimerSettings = TimerSettings(),
+        once: Boolean = false,
+    ): CleanTimer {
+        val date = if (once) nextOccurrence(hour, minute) else null
+        val cron = buildCron(minute, hour, if (once) emptySet() else weekdays, date)
+        val jobsSupported = if (scheduleMirror == null || demo) false else try {
+            scheduleMirror.list(duid)
+            true
+        } catch (e: DeviceApiException) {
+            if (e.responseCode != 404 && e.responseCode != 405) throw e
+            false
+        }
+        var useServerTimer = prefersServerTimer() && jobsSupported
+        var id = newTimerId(useServerTimer)
+        try {
+            saveTimerEntry(useServerTimer, id, cron, enabled = true, settings = settings)
+        } catch (e: RobotCommandException) {
+            if (!e.isTimerTypeMismatch() || !jobsSupported) throw e
+            useServerTimer = !useServerTimer
+            serverTimerPreferred = useServerTimer
+            id = newTimerId(useServerTimer)
+            saveTimerEntry(useServerTimer, id, cron, enabled = true, settings = settings)
+        }
+        val newWeekdays = if (once) emptySet() else weekdays
+        var timerSettings = settings
+        var timerId = id
+        if (useServerTimer) {
+            timerSettings = settings.completedForServerTimer().copy(serverTimerId = id)
+            timerId = createCloudRecord(id, minute, hour, newWeekdays, date, timerSettings)
+            val confirmed = requireNotNull(scheduleMirror).list(duid).singleOrNull { it.id == timerId }
+                ?: throw ScheduleException("Native timer was created but the server job could not be confirmed. Refresh; do not repeat creation.")
+            fetchTimers()
+            return confirmed.toCleanTimer()
+        }
+
+        val timer = CleanTimer(
+            id = timerId, enabled = true, hour = hour, minute = minute,
+            weekdays = newWeekdays, settings = timerSettings, date = date,
+        )
+        if (jobsSupported) {
+            fetchTimers()
+            return _timers.value.singleOrNull { it.id == timer.id } ?: timer
+        }
         _timers.value = _timers.value + timer
         return timer
     }
 
-    suspend fun toggleTimer(timer: CleanTimer) {
+    /**
+     * Adds the cloud's record of the server_timer schedule [robotId] just saved on the robot, and
+     * returns the record's own id. Without it the official app deletes the robot's schedule as a
+     * stray, and this app's list, which reads the records, would not show it. If the record cannot
+     * be confirmed, preserve the native entry and report the partial save for explicit recovery.
+     */
+    private suspend fun createCloudRecord(
+        robotId: String,
+        minute: Int,
+        hour: Int,
+        weekdays: Set<Int>,
+        date: TimerDate?,
+        settings: TimerSettings,
+    ): String {
+        val mirror = scheduleMirror ?: return robotId
+        val body = mirrorJobBody(
+            cron = mirrorCron(minute, hour, weekdays, date),
+            enabled = true,
+            repeated = date == null,
+            settings = settings,
+            robotId = robotId,
+            forCreate = true,
+        )
+        return ServerJobCreation(
+            readTimers = { session.getServerTimer().also { it.requireOk("get_server_timer") }.result },
+            createJob = { mirror.create(duid, it) },
+            readJobs = { mirror.list(duid) },
+        ).confirm(robotId, body).id
+    }
+
+    /** Rewrites the cloud record [jobId] of a server_timer schedule to match what the robot now holds. */
+    private suspend fun updateCloudRecord(
+        jobId: String,
+        robotId: String,
+        minute: Int,
+        hour: Int,
+        weekdays: Set<Int>,
+        date: TimerDate?,
+        enabled: Boolean,
+        settings: TimerSettings,
+    ) {
+        val mirror = scheduleMirror ?: return
+        mirror.update(
+            duid,
+            jobId,
+            mirrorJobBody(
+                cron = mirrorCron(minute, hour, weekdays, date),
+                enabled = enabled,
+                repeated = date == null,
+                settings = settings.completedForServerTimer(),
+                robotId = robotId,
+                forCreate = false,
+            ),
+        )
+    }
+
+    /**
+     * The id to send the robot for [timer]: its own id normally, but [TimerSettings.serverTimerId]
+     * instead when set, since that means [timer] was read back as the official app's HTTP-side
+     * mirror of a server_timer schedule, whose own id belongs to that mirror, not the robot.
+     */
+    private fun robotId(timer: CleanTimer, useServerTimer: Boolean): String =
+        if (useServerTimer) timer.settings.serverTimerId ?: timer.id else timer.id
+
+    /**
+     * Server jobs are patched without recreating native entries or changing enablement unless
+     * explicitly requested. Legacy-only records retain their protocol-specific edit path.
+     */
+    suspend fun updateTimer(
+        timer: CleanTimer, hour: Int, minute: Int, weekdays: Set<Int>, settings: TimerSettings,
+        once: Boolean = false, settingsChanged: Boolean = true, timingChanged: Boolean = true,
+        enabled: Boolean = timer.enabled,
+    ): CleanTimer = scheduleWrite {
+        val job = timer.serverJob
+        if (job != null) {
+            val date = if (once) {
+                if (timer.date != null && hour == timer.hour && minute == timer.minute) timer.date
+                else nextTimerDate(nowEpochSeconds().toLong(),
+                    if (job.timezone.isBlank()) TimeZone.currentSystemDefault() else TimeZone.of(job.timezone), hour, minute)
+            } else null
+            val patch = serverJobEditPatch(timer, hour, minute, weekdays, settings, once, date, settingsChanged, timingChanged)
+            val sync = enabled != timer.enabled
+            val combined = if (sync) JsonObject(patch + ("enabled" to JsonPrimitive(enabled))) else patch
+            val saved = scheduleEnablement.save(job, combined, sync).toCleanTimer()
+            _timers.value = _timers.value.map { if (it.id == saved.id) saved else it }
+            saved
+        } else updateTimerInternal(timer, hour, minute, weekdays, settings, once)
+    }
+
+    private suspend fun updateTimerInternal(
+        timer: CleanTimer,
+        hour: Int,
+        minute: Int,
+        weekdays: Set<Int>,
+        settings: TimerSettings,
+        once: Boolean = false,
+    ): CleanTimer {
+        val date = if (once) nextOccurrence(hour, minute) else null
+        val newWeekdays = if (once) emptySet() else weekdays
+        val cron = buildCron(minute, hour, newWeekdays, date)
+        // A legacy-view record without a native name must use its legacy ID, even on a
+        // model whose feature flag advertises server_timer (the old-server fallback case).
+        val useServerTimer = timer.settings.serverTimerId != null
+        val id = robotId(timer, useServerTimer)
+        // The new settings come from the edit dialog's own choices, which know nothing of the
+        // mirror link; carry it forward so a second edit can still find the real robot-side id.
+        val newSettings = settings.copy(serverTimerId = timer.settings.serverTimerId, segments = settings.segments ?: timer.settings.segments, mapIndex = timer.settings.mapIndex, cleanMop = timer.settings.cleanMop)
+        if (useServerTimer) session.delServerTimer(id).requireOk("del_server_timer")
+        else session.delTimer(id).requireOk("del_timer")
+        replaceLegacySchedule(
+            replace = {
+                saveTimerEntry(useServerTimer, id, cron, enabled = timer.enabled, settings = newSettings)
+                if (useServerTimer && !timer.enabled) session.updServerTimer(id, false).requireOk("upd_server_timer")
+            },
+            restore = {
+                val oldCron = buildCron(timer.minute, timer.hour, timer.weekdays, timer.date)
+                saveTimerEntry(useServerTimer, id, oldCron, enabled = timer.enabled, settings = timer.settings)
+                if (useServerTimer && !timer.enabled) session.updServerTimer(id, false).requireOk("upd_server_timer")
+            },
+        )
+
+        if (useServerTimer) {
+            updateCloudRecord(timer.id, id, minute, hour, newWeekdays, date, timer.enabled, newSettings)
+        }
+        val updated = timer.copy(
+            hour = hour, minute = minute, weekdays = newWeekdays, settings = newSettings, date = date,
+        )
+        _timers.value = _timers.value.map { if (it.id == timer.id) updated else it }
+        return updated
+    }
+
+    suspend fun toggleTimer(timer: CleanTimer) = scheduleWrite {
+        val job = timer.serverJob
+        if (job != null) {
+            val saved = scheduleEnablement.save(job,
+                JsonObject(mapOf("enabled" to JsonPrimitive(!timer.enabled))), true).toCleanTimer()
+            _timers.value = _timers.value.map { if (it.id == saved.id) saved else it }
+        } else toggleLegacyTimer(timer)
+    }
+
+    private suspend fun toggleLegacyTimer(timer: CleanTimer) {
         val updated = timer.copy(enabled = !timer.enabled)
-        session.updTimer(timer.id, updated.enabled).requireOk("upd_timer")
+        // A legacy-view record without a native name must use its legacy ID, even on a
+        // model whose feature flag advertises server_timer (the old-server fallback case).
+        val useServerTimer = timer.settings.serverTimerId != null
+        val id = robotId(timer, useServerTimer)
+        if (useServerTimer) {
+            session.updServerTimer(id, updated.enabled).requireOk("upd_server_timer")
+            updateCloudRecord(
+                timer.id, id, timer.minute, timer.hour, timer.weekdays, timer.date, updated.enabled, timer.settings,
+            )
+        } else {
+            session.updTimer(id, updated.enabled).requireOk("upd_timer")
+        }
         _timers.value = _timers.value.map { if (it.id == timer.id) updated else it }
     }
 
-    suspend fun deleteTimer(timer: CleanTimer) {
-        session.delTimer(timer.id).requireOk("del_timer")
+    suspend fun deleteTimer(timer: CleanTimer) = scheduleWrite {
+        val job = timer.serverJob
+        if (job != null) {
+            ServerJobDeletion(
+                readJobs = { requireNotNull(scheduleMirror).list(duid) },
+                readTimers = { session.getServerTimer().also { it.requireOk("get_server_timer") }.result },
+                deleteTimer = { session.delServerTimer(it).requireOk("del_server_timer") },
+                deleteJob = { requireNotNull(scheduleMirror).delete(duid, it) },
+            ).delete(job)
+            _timers.value = _timers.value.filter { it.id != timer.id }
+        } else deleteLegacyTimer(timer)
+    }
+
+    private suspend fun deleteLegacyTimer(timer: CleanTimer) {
+        // A legacy-view record without a native name must use its legacy ID, even on a
+        // model whose feature flag advertises server_timer (the old-server fallback case).
+        val useServerTimer = timer.settings.serverTimerId != null
+        val id = robotId(timer, useServerTimer)
+        if (useServerTimer) {
+            session.delServerTimer(id).requireOk("del_server_timer")
+            scheduleMirror?.delete(duid, timer.id)
+        } else {
+            session.delTimer(id).requireOk("del_timer")
+        }
         _timers.value = _timers.value.filter { it.id != timer.id }
     }
 
@@ -1087,7 +1487,27 @@ class VacuumRepository(
             ?.let { _robotSettings.update { s -> s.copy(ledEnabled = it == 1) } }
         read("carpet_clean_mode") { session.getCarpetCleanMode() }
             ?.let { _robotSettings.update { s -> s.copy(carpetMode = it, carpetDynamicLiftSeen = s.carpetDynamicLiftSeen || it == CARPET_MODE_DYNAMIC_LIFT) } }
+        read(null) { session.getCameraStatus() }
+            ?.let { _robotSettings.update { s -> s.copy(cameraStatus = it) } }
     }
+
+    private suspend fun updateCameraStatus(transform: (Int) -> Int) {
+        val current = session.getCameraStatus().result.asAnswerInt(null)
+            ?: _robotSettings.value.cameraStatus
+            ?: throw IllegalStateException("Camera status is not available on this robot")
+        val next = transform(current)
+        session.setCameraStatus(next).requireOk("set_camera_status")
+        _robotSettings.update { it.copy(cameraStatus = next) }
+    }
+
+    suspend fun setPetModeEnabled(enabled: Boolean) =
+        updateCameraStatus { withPetModeEnabled(it, enabled) }
+
+    suspend fun setObstaclePhotosEnabled(enabled: Boolean, grantPrivacyConsent: Boolean = false) =
+        updateCameraStatus { withObstaclePhotosEnabled(it, enabled, grantPrivacyConsent) }
+
+    suspend fun setPetSnapsEnabled(enabled: Boolean) =
+        updateCameraStatus { withPetSnapshotEnabled(it, enabled) }
 
     // The screen only changes once the robot has said ok, so a refused change is not shown as if it
     // had been applied (#32).
@@ -1434,7 +1854,21 @@ class VacuumRepository(
      * Serialised because the poll loop and the user's refresh button both call this, and
      * [VacuumSession] tracks a single outstanding map request — two at once orphaned the first.
      */
-    suspend fun fetchMap(): MapResponse = mapFetchMutex.withLock { fetchMapLocked() }
+    suspend fun fetchMap(timeoutMs: Long = MAP_FETCH_TIMEOUT_MS): MapResponse =
+        mapFetchMutex.withLock { fetchMapLocked(timeoutMs) }
+
+    /**
+     * Explicit user refresh: cancels any in-flight background poll fetch so a stale poll on a
+     * half-open socket cannot block the refresh button behind [mapFetchMutex] for a full timeout.
+     */
+    suspend fun refreshMapNow(timeoutMs: Long = MANUAL_MAP_TIMEOUT_MS): MapResponse {
+        mapPollWake.tryReceive()
+        activeMapPollFetch?.let { pollFetch ->
+            pollFetch.cancel()
+            pollFetch.join()
+        }
+        return fetchMap(timeoutMs)
+    }
 
     /**
      * A saved map, or with [backup] its on-robot backup, for showing in the map list. It takes its
@@ -1464,6 +1898,7 @@ class VacuumRepository(
     }
 
     private val patrolThumbnails = mutableMapOf<Triple<Long, Int, Int>, List<PatrolThumbnail>>()
+    private val patrolOriginals = mutableMapOf<String, ByteArray>()
 
     /** The thumbnails the robot took at one cruise point of a run, fetched once per point. */
     suspend fun fetchPatrolThumbnails(taskId: Long, x: Int, y: Int): List<PatrolThumbnail> = photoMutex.withLock {
@@ -1472,7 +1907,24 @@ class VacuumRepository(
         }
     }
 
-    private suspend fun fetchMapLocked(): MapResponse {
+    /** Full-resolution original for a single cruise/pet patrol photo id (`type = 0`). */
+    suspend fun fetchPatrolOriginal(taskId: Long, x: Int, y: Int, photoId: String): ByteArray = photoMutex.withLock {
+        patrolOriginals.getOrPut("$taskId:$photoId") {
+            val raw = session.fetchPatrolPhotoData(
+                security = createSecurityData(rriotKeyProvider()),
+                taskId = taskId,
+                x = x,
+                y = y,
+                photoId = photoId,
+                type = PATROL_TYPE_ORIGINAL,
+            )
+            val isDirectImage = (raw.size >= 3 && raw[0] == 0xFF.toByte() && raw[1] == 0xD8.toByte()) ||
+                (raw.size >= 4 && raw[0] == 0x89.toByte() && raw[1] == 0x50.toByte() && raw[2] == 0x4E.toByte() && raw[3] == 0x47.toByte())
+            if (isDirectImage) raw else runCatching { parsePatrolThumbnails(raw).first().image }.getOrElse { raw }
+        }
+    }
+
+    private suspend fun fetchMapLocked(timeoutMs: Long = MAP_FETCH_TIMEOUT_MS): MapResponse {
         if (demo) {
             _mapStatus.value = "Demo mode — live map unavailable"
             return MapResponse(requestId = 0, data = ByteArray(0))
@@ -1480,7 +1932,8 @@ class VacuumRepository(
         _mapStatus.value = "requesting…"
         val sd = createSecurityData(rriotKeyProvider())
         try {
-            val resp = session.fetchMap(sd, timeoutMs = 60_000L)
+            runCatching { session.ensureSubscribed() }
+            val resp = session.fetchMap(sd, timeoutMs = timeoutMs)
             _mapBytes.value = resp.data
             val sizeKb = resp.data.size / 1024
             // Try B01 first (Q-series / newer firmware), then legacy "rr"-magic (S-series).
@@ -1506,17 +1959,22 @@ class VacuumRepository(
             }
             return resp
         } catch (e: Throwable) {
-            _mapStatus.value = "failed: ${e::class.simpleName}: ${e.message ?: "(no message)"}"
+            if (e is TimeoutCancellationException || e !is CancellationException) {
+                _mapStatus.value = "failed: ${e::class.simpleName}: ${e.message ?: "(no message)"}"
+            }
             throw e
         }
     }
 
-    private companion object {
+    internal companion object {
         val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
         val ConsumableJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
         const val MAP_FAST_POLL_MS = 8_000L
         const val MAP_IDLE_POLL_MS = 60_000L
         const val MAP_RETRY_MS = 5_000L
+        const val MAP_FETCH_TIMEOUT_MS = 60_000L
+        const val MANUAL_MAP_TIMEOUT_MS = 15_000L
+        const val RECONNECT_DROP_WAIT_MS = 500L
         /** Map requests after a floor switch, [MAP_FAST_POLL_MS] apart: about a minute and a half. */
         const val FLOOR_SWITCH_MAP_REFRESHES = 12
         const val MAX_HISTORY_RECORDS = 20
@@ -1559,19 +2017,51 @@ class VacuumRepository(
     }
 }
 
-private fun buildCron(minute: Int, hour: Int, weekdays: Set<Int>): String {
-    val days = if (weekdays.isEmpty()) "*" else weekdays.sorted().joinToString(",")
+internal fun buildCron(minute: Int, hour: Int, weekdays: Set<Int>, date: TimerDate? = null): String {
+    if (date != null) return "$minute $hour ${date.day} ${date.month} *"
+    // Every day lists all seven, as the official app's own cron does (captured live).
+    val days = weekdays.ifEmpty { setOf(0, 1, 2, 3, 4, 5, 6) }.sorted().joinToString(",")
     return "$minute $hour * * $days"
 }
 
-private fun parseCronTimer(id: String, enabled: Boolean, cron: String): CleanTimer? {
+internal fun parseCronTimer(
+    id: String,
+    enabled: Boolean,
+    cron: String,
+    settings: TimerSettings = TimerSettings(),
+): CleanTimer? {
     val parts = cron.trim().split(Regex("\\s+"))
     if (parts.size < 5) return null
     val minute = parts[0].toIntOrNull() ?: return null
     val hour = parts[1].toIntOrNull() ?: return null
-    val weekdays = if (parts[4] == "*") emptySet()
+    // "*" or "?" (the server's own wording) means no weekday is pinned.
+    val weekdays = if (parts[4] == "*" || parts[4] == "?") emptySet()
     else parts[4].split(",").mapNotNull { it.toIntOrNull() }.toSet()
-    return CleanTimer(id = id, enabled = enabled, hour = hour, minute = minute, weekdays = weekdays)
+    // A day of the month and a month both pinned is a one-time schedule, not an every-day one.
+    val day = parts[2].toIntOrNull()
+    val month = parts[3].toIntOrNull()
+    val date = if (day != null && month != null) TimerDate(month, day) else null
+    return CleanTimer(
+        id = id, enabled = enabled, hour = hour, minute = minute, weekdays = weekdays, settings = settings,
+        date = date,
+    )
+}
+
+/**
+ * The schedules in a get_timer answer, `[[id, "on"|"off", [cron, ["start_clean", {options}]]], ...]`.
+ * Entries that don't have that shape are skipped; the options object is optional.
+ */
+internal fun parseTimerList(result: JsonElement?): List<CleanTimer> {
+    val list = result as? JsonArray ?: return emptyList()
+    return list.mapNotNull { entry ->
+        if (entry !is JsonArray || entry.size < 3) return@mapNotNull null
+        val id = entry[0].jsonPrimitive.contentOrNull ?: return@mapNotNull null
+        val enabled = entry[1].jsonPrimitive.contentOrNull == "on"
+        val details = runCatching { entry[2].jsonArray }.getOrNull() ?: return@mapNotNull null
+        val cron = details.firstOrNull()?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val action = runCatching { details[1].jsonArray }.getOrNull()
+        parseCronTimer(id, enabled, cron, parseTimerSettings(action?.getOrNull(1)))
+    }
 }
 
 const val CONSUMABLE_UNSUPPORTED = "unsupported"
@@ -1608,6 +2098,16 @@ internal fun parseRoomMapping(result: JsonElement?): Map<Int, Long> {
 
 
 internal fun mapPollIntervalMs(live: Boolean, normalMs: Long): Long = if (live) 1_200L else normalMs
+
+/**
+ * Normal (non-live-view) interval before the next map poll. Any failed fetch retries quickly even
+ * after an earlier map succeeded, so a background disconnect never stalls map updates for a minute.
+ */
+internal fun mapPollNormalIntervalMs(loaded: Boolean, lastFailed: Boolean, active: Boolean): Long = when {
+    !loaded || lastFailed -> VacuumRepository.MAP_RETRY_MS
+    active -> VacuumRepository.MAP_FAST_POLL_MS
+    else -> VacuumRepository.MAP_IDLE_POLL_MS
+}
 
 internal fun VacuumStatus.merge(fresh: VacuumStatus): VacuumStatus = fresh.copy(
     battery = fresh.battery ?: battery,
