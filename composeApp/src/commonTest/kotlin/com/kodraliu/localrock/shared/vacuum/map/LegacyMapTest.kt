@@ -241,11 +241,57 @@ class LegacyMapTest {
     @Test
     fun unmodeled_restriction_blocks_are_detected_only_when_not_empty() {
         val map = mapWithBlocks(
-            "1f000c005400000001000000" + "00".repeat(84),   // 31 smart door sill: one 84-byte entry
-            "13000c000000000000000000",                      // 19 no-carpet areas: empty
-            "17000c001000000001000000" + quadHex(1, 2, 3, 4, 5, 6, 7, 8), // 23 mop-only areas: one
+            "1f000c001000000001000000" + quadHex(10, 20, 30, 20, 30, 10, 10, 10), // 31 smart door sill: modeled
+            "13000c000000000000000000",                                            // 19 no-carpet areas: empty
+            "17000c001000000001000000" + quadHex(1, 2, 3, 4, 5, 6, 7, 8),         // 23 mop-only areas: modeled
+            "1e000c001000000001000000" + quadHex(100, 200, 300, 200, 300, 100, 100, 100), // 30 cliff forbidden: modeled
         )
-        assertEquals(setOf(23, 31), map.unmodeledRestrictionBlocks)
+        assertEquals(emptySet(), map.unmodeledRestrictionBlocks)
+        assertEquals(1, map.mopOnlyZones.size)
+        assertEquals(1, map.cliffZones.size)
+        assertEquals(DOOR_SILL_TYPE_SMART, map.thresholds.single().sillMeta?.sillType)
+
+        val withNoCarpet = mapWithBlocks("13000c001000000001000000" + quadHex(1, 2, 3, 4, 5, 6, 7, 8))
+        assertEquals(emptySet(), withNoCarpet.unmodeledRestrictionBlocks)
+        assertEquals(
+            listOf(MapZone(1, 2, 3, 4, 5, 6, 7, 8, ZoneKind.IGNORE_CARPET)),
+            withNoCarpet.ignoreCarpetZones,
+        )
+    }
+
+    @Test
+    fun threshold_blocks_28_31_49_and_99_join_losslessly() {
+        val realCoords = quadHex(1000, 2000, 1800, 2000, 1800, 1886, 1000, 1886)
+        val smartCoords = quadHex(3000, 4000, 3800, 4000, 3800, 3886, 3000, 3886)
+        // Block 28: 1 RealSill; Block 31: 1 SmartSill
+        val block28 = quadHex(28, 12) + quadHex(16, 0) + quadHex(1, 0) + realCoords
+        val block31 = quadHex(31, 12) + quadHex(16, 0) + quadHex(1, 0) + smartCoords
+        // Block 49 (dsSides): u32 count = 1, stride = 24: u8[4] sides=[1,0,1,0], u16 attrs=3, u16 pad=0, u32[4] heights=[22,0,22,0]
+        val block49Body = "01000100" + quadHex(3, 0) + quadHex(22, 0, 0, 0, 22, 0, 0, 0)
+        val block49 = quadHex(49, 12) + quadHex(24, 0) + quadHex(1, 0) + block49Body
+        // Block 99 (dsTypeHeight): u32 count = 1, stride = 22: 8x u16 coords, u32 dataType=2, u16 heightMm=22
+        val block99Body = realCoords + quadHex(2, 0) + quadHex(22)
+        val block99 = quadHex(99, 12) + quadHex(22, 0) + quadHex(1, 0) + block99Body
+        val map = mapWithBlocks(block28, block31, block49, block99)
+        assertEquals(2, map.thresholds.size)
+        val real = map.thresholds[0]
+        assertEquals(
+            DoorSillMeta(
+                sillType = DOOR_SILL_TYPE_REAL,
+                sides = listOf(1, 0, 1, 0),
+                attrs = 3,
+                sideHeights = listOf(22, 0, 22, 0),
+                dataType = 2,
+                heightMm = 22,
+                fromRobot = true,
+                originIndex = 0,
+            ),
+            real.sillMeta,
+        )
+        assertTrue(real.sillMeta!!.isHighSill)
+        val smart = map.thresholds[1]
+        assertEquals(DoorSillMeta(sillType = DOOR_SILL_TYPE_SMART, fromRobot = true), smart.sillMeta)
+        assertFalse(smart.sillMeta!!.isHighSill)
     }
 
     // ---- Blocks from a live S8 Pro Ultra map (2026-09-28), right after the official app saved
@@ -300,7 +346,13 @@ class LegacyMapTest {
         )
         // app_set_smart_door_sill {"zones":[[2,30294,26592,30281,25684,30167,25685,30180,26593]]}
         assertEquals(
-            listOf(MapZone(30294, 26592, 30281, 25684, 30167, 25685, 30180, 26593, ZoneKind.THRESHOLD)),
+            listOf(
+                MapZone(
+                    30294, 26592, 30281, 25684, 30167, 25685, 30180, 26593,
+                    ZoneKind.THRESHOLD,
+                    sillMeta = DoorSillMeta(sillType = DOOR_SILL_TYPE_REAL, fromRobot = true, originIndex = 0),
+                ),
+            ),
             map.thresholds,
         )
         assertEquals(emptySet(), map.unmodeledRestrictionBlocks)
@@ -347,11 +399,28 @@ class LegacyMapTest {
     }
 
     @Test
-    fun block_39_that_disagrees_with_block_22_is_ignored() {
+    fun block_39_that_disagrees_with_block_22_is_ignored_unless_carpet_custom_clean_supported() {
         val oneFlagged = "27000c001400000001000000" + "9064a068a867a068a867886590648865" + "00e73306"
         val map = mapWithBlocks(carpetBlock22, oneFlagged)
         assertFalse(map.carpetFlagsPresent)
         assertEquals(2, map.carpetAreas.size)
+
+        // With CarpetCustomClean (bit 49), non-empty Block 39 is authoritative even if Block 22 differs.
+        val header = ByteArray(20).also { b -> b[0] = 0x72; b[1] = 0x72; putU16(b, 2, 20) }
+        val image = ByteArray(28 + 4).also { b ->
+            putU16(b, 0, 2); putU16(b, 2, 28); putU32(b, 4, 4)
+            putU32(b, 20, 2); putU32(b, 24, 2)
+        }
+        val customCleanMap = parseLegacyMap(
+            header + image + hexToBytes(carpetBlock22) + hexToBytes(oneFlagged),
+            carpetCustomCleanSupported = true,
+        )
+        assertTrue(customCleanMap.carpetFlagsPresent)
+        assertEquals(1, customCleanMap.carpetAreas.size)
+        assertEquals(0x0633E700L, customCleanMap.carpetAreas.single().flags)
+        assertTrue(customCleanMap.carpetAreas.single().isRoundCarpet)
+        // Shape code 2 in bits 26..28 is NOT round (3-bit shape mask == 1 only).
+        assertFalse(customCleanMap.carpetAreas.single().copy(flags = 2L shl 26).isRoundCarpet)
     }
 
     // ---- Block 55 (floor-plan zone lines), synthetic bytes in the layout seen on a real Curv 2 Flow ----
@@ -429,12 +498,22 @@ class LegacyMapTest {
     }
 
     @Test
-    fun eraser_zones_are_read_as_millimetre_quads() {
-        val zones = mapWithBlocks(eraserBlockHex(2, listOf(0, 100, 200, 300, 200, 300, 400, 100, 400), listOf(1, 1, 2, 3, 4, 5, 6, 7, 8))).eraserZones
+    fun eraser_zones_are_read_as_millimetre_quads_with_dynamic_stride_and_type() {
+        val zones = mapWithBlocks(eraserBlockHex(2, listOf(0, 100, 200, 300, 200, 300, 400, 100, 400), listOf(2, 1, 2, 3, 4, 5, 6, 7, 8))).eraserZones
         assertEquals(2, zones.size)
         assertEquals(ZoneKind.ERASER, zones[0].kind)
+        assertEquals(0, zones[0].eraserType)
+        assertEquals(2, zones[1].eraserType)
         assertEquals(listOf(100, 200, 300, 200, 300, 400, 100, 400), with(zones[0]) { listOf(x0, y0, x1, y1, x2, y2, x3, y3) })
         assertEquals(1, zones[1].x0)
+
+        // Dynamic stride > 20 bytes (e.g. 24-byte record with 4 trailing bytes).
+        val paddedBody = quadHex(5, 0) + quadHex(10, 20, 30, 20, 30, 40, 10, 40) + "deadbeef"
+        val paddedBlock = quadHex(47, 12) + quadHex(24, 0) + quadHex(1, 0) + paddedBody
+        val paddedZone = mapWithBlocks(paddedBlock).eraserZones.single()
+        assertEquals(5, paddedZone.eraserType)
+        assertEquals(10, paddedZone.x0)
+        assertEquals(40, paddedZone.y3)
     }
 
     @Test

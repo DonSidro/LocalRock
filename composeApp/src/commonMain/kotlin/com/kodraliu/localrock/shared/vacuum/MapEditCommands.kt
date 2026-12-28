@@ -1,6 +1,11 @@
 package com.kodraliu.localrock.shared.vacuum
 
 import com.kodraliu.localrock.shared.protocol.V1Response
+import com.kodraliu.localrock.shared.vacuum.map.DOOR_SILL_TYPE_DELETED_HIGH
+import com.kodraliu.localrock.shared.vacuum.map.DOOR_SILL_TYPE_REAL
+import com.kodraliu.localrock.shared.vacuum.map.DOOR_SILL_TYPE_SMART
+import com.kodraliu.localrock.shared.vacuum.map.DoorSillMeta
+import com.kodraliu.localrock.shared.vacuum.map.MapObstacle
 import com.kodraliu.localrock.shared.vacuum.map.MapZone
 import com.kodraliu.localrock.shared.vacuum.map.NEW_RECT_CARPET_FLAGS
 import com.kodraliu.localrock.shared.vacuum.map.ParsedMap
@@ -44,7 +49,7 @@ private fun robotErrorText(method: String, error: JsonObject): String {
 }
 
 /** Invalid edit caught before anything is sent to the robot. */
-class MapEditException(message: String) : RuntimeException(message)
+class MapEditException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 fun V1Response.requireOk(method: String): V1Response {
     error?.let { throw RobotCommandException(method, it) }
@@ -85,7 +90,9 @@ class UnsupportedMapEditException(val refused: Set<ZoneKind>, savedOther: Boolea
 
 private fun unsupportedKindsText(kinds: Set<ZoneKind>): String = listOfNotNull(
     "carpet areas".takeIf { ZoneKind.CARPET in kinds },
+    "ignore-carpet zones".takeIf { ZoneKind.IGNORE_CARPET in kinds },
     "thresholds".takeIf { ZoneKind.THRESHOLD in kinds },
+    "cliff zones".takeIf { ZoneKind.CLIFF in kinds },
 ).joinToString(" or ")
 
 /** What to tell the user after a save in which the robot refused [refused]. */
@@ -118,6 +125,7 @@ fun advertisedUnsupportedMapEdits(
     newFeatureInfoStr: String?,
     mapHasCarpets: Boolean,
     mapHasThresholds: Boolean,
+    mapHasIgnoreCarpets: Boolean = false,
 ): Set<ZoneKind> = buildSet {
     if (newFeatureInfo != null && (newFeatureInfo and MAP_CARPET_ADD_MASK) == 0L && !mapHasCarpets) {
         add(ZoneKind.CARPET)
@@ -137,10 +145,17 @@ internal suspend fun sendMapEditCategories(
     restrictions: (suspend () -> Any?)?,
     carpets: (suspend () -> Any?)?,
     thresholds: (suspend () -> Any?)?,
+    cliffs: (suspend () -> Any?)? = null,
+    ignoreCarpets: (suspend () -> Any?)? = null,
 ): Set<ZoneKind> {
     val refused = mutableSetOf<ZoneKind>()
     restrictions?.invoke()
-    for ((kind, send) in listOf(ZoneKind.CARPET to carpets, ZoneKind.THRESHOLD to thresholds)) {
+    for ((kind, send) in listOf(
+        ZoneKind.CARPET to carpets,
+        ZoneKind.IGNORE_CARPET to ignoreCarpets,
+        ZoneKind.THRESHOLD to thresholds,
+        ZoneKind.CLIFF to cliffs,
+    )) {
         if (send == null) continue
         try {
             send()
@@ -154,11 +169,21 @@ internal suspend fun sendMapEditCategories(
 /** Largest coordinate the robot's map can hold: 1024 pixels of 50 mm. */
 internal const val MAX_MAP_COORD_MM = 51_200
 
-/** `save_map` refuses more than this many vertices in total (walls count 2, zones 4). */
+/** `save_map` vertex cap kept for legacy restriction UI counters (walls count 2, zones 4). */
 internal const val MAX_RESTRICTION_VERTICES = 68
+
+/** Official per-type and total restriction limits for `save_map`. */
+internal const val MAX_RESTRICTIONS_PER_TYPE = 10
+internal const val MAX_RESTRICTIONS_TOTAL = 30
+internal const val MAX_THRESHOLDS = 15
+internal const val MAX_CLIFF_ZONES = 10
+internal const val MAX_IGNORE_CARPET_ZONES = 10
+internal const val MAX_IGNORED_OBSTACLES = 50
 
 internal const val SAVE_MAP_TYPE_NO_GO = 0
 internal const val SAVE_MAP_TYPE_WALL = 1
+internal const val SAVE_MAP_TYPE_NO_MOP = 2
+internal const val SAVE_MAP_TYPE_MOP_ONLY = 3
 
 /**
  * Trailing entry the official app always appends to save_map, `[100, mapFlag]` of the map being
@@ -184,14 +209,23 @@ fun saveMapIndex(floorMaps: List<FloorMap>, loadedMapFlag: Int? = null): Int? =
  * have their own commands.
  */
 fun restrictionSaveBlocker(map: ParsedMap, mapIndex: Int?): String? = mapIndexBlocker(mapIndex) ?: when {
-    map.noMopZones.isNotEmpty() ->
-        "This map has no-mop zones. LocalRock can't write them back yet, so saving here could delete them."
-    MOP_ONLY_AREAS_BLOCK in map.unmodeledRestrictionBlocks ->
-        "This map has mop-only areas. LocalRock can't write them back yet, so saving here could delete them."
+    map.unmodeledRestrictionBlocks.isNotEmpty() ->
+        "This map has unmodeled restriction zones. LocalRock can't write them back yet, so saving here could delete them."
     else -> null
 }
 
-private const val MOP_ONLY_AREAS_BLOCK = 23
+/** Per-type (10) and total (30) restriction cap check for `save_map`. */
+fun restrictionLimitBlocker(walls: Int, noGo: Int, noMop: Int = 0, mopOnly: Int = 0): String? {
+    val total = walls + noGo + noMop + mopOnly
+    return when {
+        walls > MAX_RESTRICTIONS_PER_TYPE -> "Too many invisible walls: at most $MAX_RESTRICTIONS_PER_TYPE allowed"
+        noGo > MAX_RESTRICTIONS_PER_TYPE -> "Too many no-go zones: at most $MAX_RESTRICTIONS_PER_TYPE allowed"
+        noMop > MAX_RESTRICTIONS_PER_TYPE -> "Too many no-mop zones: at most $MAX_RESTRICTIONS_PER_TYPE allowed"
+        mopOnly > MAX_RESTRICTIONS_PER_TYPE -> "Too many mop-only areas: at most $MAX_RESTRICTIONS_PER_TYPE allowed"
+        total > MAX_RESTRICTIONS_TOTAL -> "Too many restrictions: $total of $MAX_RESTRICTIONS_TOTAL allowed"
+        else -> null
+    }
+}
 
 /**
  * Map edits name the map they change by its mapFlag (save_map's `[100, n]`, and `"map_index": n` on
@@ -283,26 +317,38 @@ internal suspend fun VacuumSession.sendData(method: String, data: JsonElement): 
     }.requireOk(method)
 
 /**
- * `{"data": [walls..., no-go zones..., [100, mapIndex]], "need_retry": 1}`, the order the official
- * app used. Zone corners are written in the order they were read so an untouched zone round-trips.
+ * `{"data": [walls..., no-go..., no-mop..., mop-only..., [100, mapIndex]], "need_retry": 1}`,
+ * matching the official app's `save_map` payload. Zone corners round-trip in their original order.
  */
-internal fun encodeSaveMapParams(noGoZones: List<MapZone>, walls: List<VirtualWall>, mapIndex: Int): JsonObject =
-    withRetry(saveMapData(noGoZones, walls, mapIndex))
+internal fun encodeSaveMapParams(
+    noGoZones: List<MapZone>,
+    walls: List<VirtualWall>,
+    mapIndex: Int,
+    noMopZones: List<MapZone> = emptyList(),
+    mopOnlyZones: List<MapZone> = emptyList(),
+): JsonObject = withRetry(saveMapData(noGoZones, walls, mapIndex, noMopZones, mopOnlyZones))
 
 /**
- * `[walls..., no-go zones..., [100, mapIndex]]`. The S7 takes the same list as its plain params,
- * `[100, mapIndex]` included, and replaces its whole set with it like the S8 does (issue #14).
+ * `[walls..., no-go..., no-mop..., mop-only..., [100, mapIndex]]`. Enforces the official 10 per-type
+ * and 30 total restriction caps.
  */
-internal fun saveMapData(noGoZones: List<MapZone>, walls: List<VirtualWall>, mapIndex: Int): JsonArray {
-    val vertices = restrictionVertexCount(walls.size, noGoZones.size)
-    if (vertices > MAX_RESTRICTION_VERTICES) {
-        throw MapEditException("Too many restrictions: $vertices of $MAX_RESTRICTION_VERTICES points used")
+internal fun saveMapData(
+    noGoZones: List<MapZone>,
+    walls: List<VirtualWall>,
+    mapIndex: Int,
+    noMopZones: List<MapZone> = emptyList(),
+    mopOnlyZones: List<MapZone> = emptyList(),
+): JsonArray {
+    restrictionLimitBlocker(walls.size, noGoZones.size, noMopZones.size, mopOnlyZones.size)?.let {
+        throw MapEditException(it)
     }
     val entries = buildList {
         walls.forEach { w ->
             add(JsonArray(listOf(JsonPrimitive(SAVE_MAP_TYPE_WALL), coord(w.x0), coord(w.y0), coord(w.x1), coord(w.y1))))
         }
         noGoZones.forEach { add(JsonArray(listOf(JsonPrimitive(SAVE_MAP_TYPE_NO_GO)) + quad(it))) }
+        noMopZones.forEach { add(JsonArray(listOf(JsonPrimitive(SAVE_MAP_TYPE_NO_MOP)) + quad(it))) }
+        mopOnlyZones.forEach { add(JsonArray(listOf(JsonPrimitive(SAVE_MAP_TYPE_MOP_ONLY)) + quad(it))) }
         add(JsonArray(listOf(JsonPrimitive(SAVE_MAP_TYPE_MAP_INDEX), JsonPrimitive(mapIndex))))
     }
     return JsonArray(entries)
@@ -317,12 +363,25 @@ internal fun splitSegmentData(segment: Int, xA: Int, yA: Int, xB: Int, yB: Int):
 
 /** Direction value the official app sends for materials that have none. */
 internal const val NO_DIRECTION = -1
+internal const val FLOOR_DIRECTION_FEATURE_BIT = 11
 
-/** `{"data": [[segment, material, direction]]}`; direction is -1 unless the floor is wood. */
-internal fun encodeGroundMaterialParams(segment: Int, materialId: Int, direction: Int?): JsonObject =
-    JsonObject(mapOf("data" to JsonArray(listOf(JsonArray(listOf(
-        JsonPrimitive(segment), JsonPrimitive(materialId), JsonPrimitive(direction ?: NO_DIRECTION),
-    ))))))
+/**
+ * `{"data": [[segment, material, direction]]}` on robots that advertise floor-direction support
+ * (low32 bit 11 / 2048), or `{"data": [[segment, material]]}` when floor direction is unsupported.
+ */
+internal fun encodeGroundMaterialParams(
+    segment: Int,
+    materialId: Int,
+    direction: Int?,
+    includeDirection: Boolean = true,
+): JsonObject {
+    val tuple = if (includeDirection) {
+        listOf(JsonPrimitive(segment), JsonPrimitive(materialId), JsonPrimitive(direction ?: NO_DIRECTION))
+    } else {
+        listOf(JsonPrimitive(segment), JsonPrimitive(materialId))
+    }
+    return JsonObject(mapOf("data" to JsonArray(listOf(JsonArray(tuple)))))
+}
 
 /**
  * One row of the robot's segment table, as `get_room_mapping` returns it. [tagId] is null on
@@ -403,22 +462,32 @@ suspend fun <T> VacuumSession.inEditSession(block: suspend () -> T): T {
     }
 }
 
-/** Replaces the robot's whole restriction set with exactly these walls and no-go zones. */
-suspend fun VacuumSession.saveMap(noGoZones: List<MapZone>, walls: List<VirtualWall>, mapIndex: Int): V1Response =
-    sendData("save_map", saveMapData(noGoZones, walls, mapIndex))
+/** Replaces the robot's whole restriction set with these walls, no-go, no-mop, and mop-only zones. */
+suspend fun VacuumSession.saveMap(
+    noGoZones: List<MapZone>,
+    walls: List<VirtualWall>,
+    mapIndex: Int,
+    noMopZones: List<MapZone> = emptyList(),
+    mopOnlyZones: List<MapZone> = emptyList(),
+): V1Response = sendData("save_map", saveMapData(noGoZones, walls, mapIndex, noMopZones, mopOnlyZones))
 
 /**
  * `{"map_index": 0, "type": 1, "zone_data": [[8 coords], ...]}`. The list is the complete set of
  * carpet areas: adding one re-sent the existing one, deleting one sent the rest (captured).
  *
- * On a map that stores carpet flags (block 39) the official app added `"flags": [...]`, one per
- * carpet in zone_data order, re-sending existing carpets with the flags read from the map
- * (captured 2026-09-29). Carpets without flags are new ones and get the rectangle value.
+ * When [withFlags] is true (Block 39 present or `CarpetCustomClean` bit 49 supported), includes
+ * `"flags": [...]` in `zone_data` order, preserving existing carpet flags and assigning
+ * [defaultNewFlags] (`0` on Custom Carpet Clean robots without shape support, else `0x02338000`) to new carpets.
  */
-internal fun encodeCarpetAreaParams(carpets: List<MapZone>, mapIndex: Int, withFlags: Boolean): JsonObject {
+internal fun encodeCarpetAreaParams(
+    carpets: List<MapZone>,
+    mapIndex: Int,
+    withFlags: Boolean,
+    defaultNewFlags: Long = NEW_RECT_CARPET_FLAGS,
+): JsonObject {
     mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
     return JsonObject(buildMap {
-        if (withFlags) put("flags", JsonArray(carpets.map { JsonPrimitive(it.flags ?: NEW_RECT_CARPET_FLAGS) }))
+        if (withFlags) put("flags", JsonArray(carpets.map { JsonPrimitive(it.flags ?: defaultNewFlags) }))
         put("map_index", JsonPrimitive(mapIndex))
         put("type", JsonPrimitive(CARPET_AREA_TYPE))
         put("zone_data", JsonArray(carpets.map { JsonArray(quad(it)) }))
@@ -428,30 +497,99 @@ internal fun encodeCarpetAreaParams(carpets: List<MapZone>, mapIndex: Int, withF
 /** The only carpet area type the official app sent. */
 internal const val CARPET_AREA_TYPE = 1
 
+internal fun supportsSmartDoorSill(newFeatureInfoStr: String?): Boolean = newFeatureBit(newFeatureInfoStr, 10)
+
+internal fun supportsCustomDoorSillOnly(newFeatureInfoStr: String?): Boolean =
+    newFeatureBit(newFeatureInfoStr, 5) && !newFeatureBit(newFeatureInfoStr, 10)
+
 /**
- * `{"map_index": 0, "sides_infos": [[0,0,0,0], ...], "zones": [[2, 8 coords], ...]}`, the
- * complete set of thresholds. The map stores only the corners, and the official app itself
- * re-sent existing thresholds as type 2 with sides [0,0,0,0], so every entry is written that way.
+ * Lossless `app_set_smart_door_sill` payload preserving Block 31 (`sillType = 1` SmartSill),
+ * Block 28 + 49 (`sillType = 2` RealSill with `sides_infos`, `attrs`, `side_heights`), and
+ * deleted high sills (`sillType = 3`, emitted only in `zones`).
+ *
+ * `sides_infos`, `attrs`, and `side_heights` are emitted strictly for `sillType == 2` entries.
  */
-internal fun encodeThresholdParams(thresholds: List<MapZone>, mapIndex: Int): JsonObject {
+internal fun encodeThresholdParams(
+    thresholds: List<MapZone>,
+    mapIndex: Int,
+    originalThresholds: List<MapZone> = emptyList(),
+): JsonObject {
     mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+    val realEntries = thresholds.filter { (it.sillMeta?.sillType ?: DOOR_SILL_TYPE_REAL) == DOOR_SILL_TYPE_REAL }
+    if (realEntries.size > MAX_THRESHOLDS) {
+        throw MapEditException("Too many thresholds: at most $MAX_THRESHOLDS allowed")
+    }
+    val deletedHighSills = originalThresholds.filter { orig ->
+        val meta = orig.sillMeta
+        meta != null && meta.fromRobot && meta.isHighSill && !thresholds.any { cur ->
+            if (meta.originIndex != null && cur.sillMeta?.originIndex != null) {
+                cur.sillMeta.originIndex == meta.originIndex
+            } else {
+                zoneMatches(orig, cur)
+            }
+        }
+    }
+    val zoneEntries = buildList {
+        thresholds.forEach { z ->
+            val sillType = z.sillMeta?.sillType ?: DOOR_SILL_TYPE_REAL
+            add(JsonArray(listOf(JsonPrimitive(sillType)) + quad(z)))
+        }
+        deletedHighSills.forEach { orig ->
+            add(JsonArray(listOf(JsonPrimitive(DOOR_SILL_TYPE_DELETED_HIGH)) + quad(orig)))
+        }
+    }
     return JsonObject(mapOf(
+        "attrs" to JsonArray(realEntries.map { JsonPrimitive(it.sillMeta?.attrs ?: 0) }),
         "map_index" to JsonPrimitive(mapIndex),
-        "sides_infos" to JsonArray(thresholds.map { JsonArray(List(4) { JsonPrimitive(0) }) }),
-        "zones" to JsonArray(thresholds.map { JsonArray(listOf(JsonPrimitive(THRESHOLD_TYPE)) + quad(it)) }),
+        "side_heights" to JsonArray(realEntries.map { z ->
+            val heights = z.sillMeta?.sideHeights?.takeIf { it.size == 4 } ?: listOf(0, 0, 0, 0)
+            JsonArray(heights.map(::JsonPrimitive))
+        }),
+        "sides_infos" to JsonArray(realEntries.map { z ->
+            val sides = z.sillMeta?.sides?.takeIf { it.size == 4 } ?: listOf(0, 0, 0, 0)
+            JsonArray(sides.map(::JsonPrimitive))
+        }),
+        "zones" to JsonArray(zoneEntries),
     ))
 }
 
-internal const val THRESHOLD_TYPE = 2
+/** Legacy `app_set_door_sill_blocks` payload for robots advertising `CustomDoorSill` (bit 5) without `SmartDoorSill` (bit 10). */
+internal fun encodeDoorSillBlocksParams(thresholds: List<MapZone>, mapIndex: Int): JsonObject {
+    mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+    val realEntries = thresholds.filter { (it.sillMeta?.sillType ?: DOOR_SILL_TYPE_REAL) != DOOR_SILL_TYPE_SMART }
+    if (realEntries.size > MAX_THRESHOLDS) {
+        throw MapEditException("Too many thresholds: at most $MAX_THRESHOLDS allowed")
+    }
+    return JsonObject(mapOf(
+        "map_index" to JsonPrimitive(mapIndex),
+        "zone_data" to JsonArray(realEntries.map { JsonArray(quad(it)) }),
+    ))
+}
+
+internal const val THRESHOLD_TYPE = DOOR_SILL_TYPE_REAL
+internal const val CLIFF_ZONE_TYPE = 1
+
+/** `app_set_smart_cliff_forbidden` payload: `{"map_index": id, "zones": [[1, x0..y3], ...]}` (cap 10). */
+internal fun encodeCliffForbiddenParams(cliffZones: List<MapZone>, mapIndex: Int): JsonObject {
+    mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+    if (cliffZones.size > MAX_CLIFF_ZONES) {
+        throw MapEditException("Too many cliff zones: at most $MAX_CLIFF_ZONES allowed")
+    }
+    return JsonObject(mapOf(
+        "map_index" to JsonPrimitive(mapIndex),
+        "zones" to JsonArray(cliffZones.map { JsonArray(listOf(JsonPrimitive(CLIFF_ZONE_TYPE)) + quad(it)) }),
+    ))
+}
 
 /** Width of the threshold strips the official app drew (both captured ones measured ~114 mm). */
 internal const val THRESHOLD_WIDTH_MM = 114
 
 /**
  * A threshold strip along the line A-B, [THRESHOLD_WIDTH_MM] wide, with corners in the order the
- * official app used: A and B on one side, then B and A on the other.
+ * official app used: A and B on one side, then B and A on the other. Preserves [baseMeta] for an
+ * edited [DOOR_SILL_TYPE_REAL] sill and promotes a reshaped [DOOR_SILL_TYPE_SMART] sill to real.
  */
-fun thresholdStrip(a: Pair<Int, Int>, b: Pair<Int, Int>): MapZone {
+fun thresholdStrip(a: Pair<Int, Int>, b: Pair<Int, Int>, baseMeta: DoorSillMeta? = null): MapZone {
     val dx = (b.first - a.first).toDouble()
     val dy = (b.second - a.second).toDouble()
     val len = kotlin.math.sqrt(dx * dx + dy * dy)
@@ -463,7 +601,15 @@ fun thresholdStrip(a: Pair<Int, Int>, b: Pair<Int, Int>): MapZone {
         kotlin.math.round(x + sign * nx).toInt() to kotlin.math.round(y + sign * ny).toInt()
     val a1 = p(a.first, a.second, 1); val b1 = p(b.first, b.second, 1)
     val b2 = p(b.first, b.second, -1); val a2 = p(a.first, a.second, -1)
-    return MapZone(a1.first, a1.second, b1.first, b1.second, b2.first, b2.second, a2.first, a2.second, ZoneKind.THRESHOLD)
+    val meta = when {
+        baseMeta != null && baseMeta.sillType == DOOR_SILL_TYPE_REAL -> baseMeta
+        else -> DoorSillMeta(sillType = DOOR_SILL_TYPE_REAL)
+    }
+    return MapZone(
+        a1.first, a1.second, b1.first, b1.second, b2.first, b2.second, a2.first, a2.second,
+        ZoneKind.THRESHOLD,
+        sillMeta = meta,
+    )
 }
 
 /** `{"data": [segmentA, segmentB], "need_retry": 1}` */
@@ -504,13 +650,95 @@ internal fun splitLineAttempts(a: Pair<Int, Int>, b: Pair<Int, Int>): List<Pair<
 fun RobotCommandException.code(): Int? =
     runCatching { error["code"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() }.getOrNull()
 
-suspend fun VacuumSession.setCarpetAreas(carpets: List<MapZone>, mapIndex: Int, withFlags: Boolean): V1Response =
-    sendCommandRaw("set_carpet_area", encodeCarpetAreaParams(carpets, mapIndex, withFlags), timeoutMs = MAP_EDIT_TIMEOUT_MS)
+suspend fun VacuumSession.setCarpetAreas(
+    carpets: List<MapZone>,
+    mapIndex: Int,
+    withFlags: Boolean,
+    defaultNewFlags: Long = NEW_RECT_CARPET_FLAGS,
+): V1Response =
+    sendCommandRaw("set_carpet_area", encodeCarpetAreaParams(carpets, mapIndex, withFlags, defaultNewFlags), timeoutMs = MAP_EDIT_TIMEOUT_MS)
         .requireApplied("set_carpet_area")
 
-suspend fun VacuumSession.setThresholds(thresholds: List<MapZone>, mapIndex: Int): V1Response =
-    sendCommandRaw("app_set_smart_door_sill", encodeThresholdParams(thresholds, mapIndex), timeoutMs = MAP_EDIT_TIMEOUT_MS)
-        .requireApplied("app_set_smart_door_sill")
+suspend fun VacuumSession.setThresholds(
+    thresholds: List<MapZone>,
+    mapIndex: Int,
+    originalThresholds: List<MapZone> = emptyList(),
+    legacyBlocksOnly: Boolean = false,
+): V1Response {
+    val method = if (legacyBlocksOnly) "app_set_door_sill_blocks" else "app_set_smart_door_sill"
+    val params = if (legacyBlocksOnly) {
+        encodeDoorSillBlocksParams(thresholds, mapIndex)
+    } else {
+        encodeThresholdParams(thresholds, mapIndex, originalThresholds)
+    }
+    return sendCommandRaw(method, params, timeoutMs = MAP_EDIT_TIMEOUT_MS).requireApplied(method)
+}
+
+suspend fun VacuumSession.setCliffForbiddenZones(cliffZones: List<MapZone>, mapIndex: Int): V1Response =
+    sendCommandRaw("app_set_smart_cliff_forbidden", encodeCliffForbiddenParams(cliffZones, mapIndex), timeoutMs = MAP_EDIT_TIMEOUT_MS)
+        .requireApplied("app_set_smart_cliff_forbidden")
+
+/** `set_ignore_carpet_zone` payload: `{"map_index": id, "zone_data": [[8 coords], ...], "need_retry": 1}` (Block 19). */
+internal fun encodeIgnoreCarpetZoneParams(zones: List<MapZone>, mapIndex: Int): JsonObject {
+    mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+    if (zones.size > MAX_IGNORE_CARPET_ZONES) {
+        throw MapEditException("Too many ignore-carpet zones: at most $MAX_IGNORE_CARPET_ZONES allowed")
+    }
+    return JsonObject(mapOf(
+        "map_index" to JsonPrimitive(mapIndex),
+        "zone_data" to JsonArray(zones.map { JsonArray(quad(it)) }),
+        "need_retry" to JsonPrimitive(1),
+    ))
+}
+
+suspend fun VacuumSession.setIgnoreCarpetZones(zones: List<MapZone>, mapIndex: Int): V1Response =
+    sendCommandRaw("set_ignore_carpet_zone", encodeIgnoreCarpetZoneParams(zones, mapIndex), timeoutMs = MAP_EDIT_TIMEOUT_MS)
+        .requireApplied("set_ignore_carpet_zone")
+
+/** `set_ignore_identify_area` payload: `{"data": [[1, mapId], [2, x_mm, y_mm, type], ...], "need_retry": 1}` (cap 50). */
+internal fun encodeIgnoreIdentifyAreaParams(mapIndex: Int, obstacles: List<MapObstacle>): JsonObject {
+    mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+    if (obstacles.size > MAX_IGNORED_OBSTACLES) {
+        throw MapEditException("Too many ignored obstacles: at most $MAX_IGNORED_OBSTACLES allowed")
+    }
+    val entries = buildList {
+        add(JsonArray(listOf(JsonPrimitive(1), JsonPrimitive(mapIndex))))
+        obstacles.forEach { obs ->
+            add(JsonArray(listOf(
+                JsonPrimitive(2),
+                coord(obs.x),
+                coord(obs.y),
+                JsonPrimitive(obs.type),
+            )))
+        }
+    }
+    return withRetry(JsonArray(entries))
+}
+
+suspend fun VacuumSession.setIgnoreIdentifyArea(mapIndex: Int, obstacles: List<MapObstacle>): V1Response =
+    sendData("set_ignore_identify_area", encodeIgnoreIdentifyAreaParams(mapIndex, obstacles)["data"]!!)
+
+/** `app_ignore_dirty_objects` payload: `{"map_index": id, "data": [[x, y], ...]}`. */
+internal fun encodeIgnoreDirtyObjectsParams(mapIndex: Int, points: List<Pair<Int, Int>>): JsonObject {
+    mapIndexBlocker(mapIndex)?.let { throw MapEditException(it) }
+    return JsonObject(mapOf(
+        "map_index" to JsonPrimitive(mapIndex),
+        "data" to JsonArray(points.map { (x, y) -> JsonArray(listOf(coord(x), coord(y))) }),
+    ))
+}
+
+suspend fun VacuumSession.ignoreDirtyObjects(mapIndex: Int, points: List<Pair<Int, Int>>): V1Response =
+    sendCommandRaw("app_ignore_dirty_objects", encodeIgnoreDirtyObjectsParams(mapIndex, points), timeoutMs = MAP_EDIT_TIMEOUT_MS)
+        .requireOk("app_ignore_dirty_objects")
+
+/** `sync_rooms_info` payload: `[{"id": "<iotRoomId>", "name": "<name>"}, ...]`, sent before `name_segment`. */
+internal fun encodeSyncRoomsInfoParams(rooms: List<Pair<String, String>>): List<JsonObject> =
+    rooms.map { (id, name) ->
+        JsonObject(mapOf("id" to JsonPrimitive(id), "name" to JsonPrimitive(name)))
+    }
+
+suspend fun VacuumSession.syncRoomsInfo(rooms: List<Pair<String, String>>): V1Response =
+    sendCommand("sync_rooms_info", encodeSyncRoomsInfoParams(rooms)).requireOk("sync_rooms_info")
 
 suspend fun VacuumSession.mergeSegment(segmentA: Int, segmentB: Int): V1Response =
     sendData("merge_segment", mergeSegmentData(segmentA, segmentB))
@@ -518,8 +746,13 @@ suspend fun VacuumSession.mergeSegment(segmentA: Int, segmentB: Int): V1Response
 suspend fun VacuumSession.splitSegment(segment: Int, xA: Int, yA: Int, xB: Int, yB: Int): V1Response =
     sendData("split_segment", splitSegmentData(segment, xA, yA, xB, yB))
 
-suspend fun VacuumSession.setSegmentGroundMaterial(segment: Int, materialId: Int, direction: Int?): V1Response =
-    sendCommandRaw("set_segment_ground_material", encodeGroundMaterialParams(segment, materialId, direction), timeoutMs = MAP_EDIT_TIMEOUT_MS)
+suspend fun VacuumSession.setSegmentGroundMaterial(
+    segment: Int,
+    materialId: Int,
+    direction: Int?,
+    includeDirection: Boolean = true,
+): V1Response =
+    sendCommandRaw("set_segment_ground_material", encodeGroundMaterialParams(segment, materialId, direction, includeDirection), timeoutMs = MAP_EDIT_TIMEOUT_MS)
         .requireOk("set_segment_ground_material")
 
 suspend fun VacuumSession.nameSegment(table: List<SegmentEntry>): V1Response =
@@ -532,23 +765,29 @@ suspend fun VacuumSession.nameSegment(table: List<SegmentEntry>): V1Response =
  * then; the robot reported state 29 for the mapping run.
  */
 
+internal const val MAX_MAP_NAME_UTF8_BYTES = 29
+
 /**
- * Only plain ASCII names for now: the captured `length` was 4 for "Test", which can't tell a
- * character count from a byte count, and the two differ for names like "Kælder".
+ * Map names are validated by UTF-8 byte length (1..29 bytes, `< 30`), allowing non-ASCII names
+ * like "Kælder" where `length` is the UTF-8 byte count.
  */
-fun mapNameBlocker(name: String): String? = when {
-    name.isBlank() -> "Give the map a name"
-    name.any { it.code !in 0x20..0x7E } -> "Map names can only use plain letters, digits and punctuation for now (no æ, ø, å or emoji)"
-    else -> null
+fun mapNameBlocker(name: String): String? {
+    val clean = name.trim()
+    return when {
+        clean.isEmpty() -> "Give the map a name"
+        clean.encodeToByteArray().size > MAX_MAP_NAME_UTF8_BYTES -> "Map names must be under 30 UTF-8 bytes"
+        else -> null
+    }
 }
 
-/** `[{"length": 4, "multi_map": 0, "name": "Test"}]` */
+/** `[{"length": <utf8Bytes>, "multi_map": 0, "name": "Test"}]` */
 internal fun encodeNameMultiMapParams(mapFlag: Int, name: String): List<JsonObject> {
-    mapNameBlocker(name)?.let { throw MapEditException(it) }
+    val clean = name.trim()
+    mapNameBlocker(clean)?.let { throw MapEditException(it) }
     return listOf(JsonObject(mapOf(
-        "length" to JsonPrimitive(name.length),
+        "length" to JsonPrimitive(clean.encodeToByteArray().size),
         "multi_map" to JsonPrimitive(mapFlag),
-        "name" to JsonPrimitive(name),
+        "name" to JsonPrimitive(clean),
     )))
 }
 
@@ -562,6 +801,25 @@ suspend fun VacuumSession.deleteMap(mapFlag: Int): V1Response =
 /** Starts a mapping run (the official app's quick mapping). Captured with 0 and with 2 saved maps. */
 suspend fun VacuumSession.startBuildMap(): V1Response =
     sendCommand("app_start_build_map").requireOk("app_start_build_map")
+
+/** Starts a full clean while building a new floor map (`app_start [{"use_new_map": 1}]`). */
+internal fun cleanNewMapParams(): List<JsonObject> =
+    listOf(JsonObject(mapOf("use_new_map" to JsonPrimitive(1))))
+
+suspend fun VacuumSession.startCleanNewMap(): V1Response =
+    sendCommand("app_start", cleanNewMapParams()).requireOk("app_start")
+
+/** Resets the currently loaded map (`reset_map []`). */
+suspend fun VacuumSession.resetMap(): V1Response =
+    sendCommand("reset_map").requireOk("reset_map")
+
+/** Unsaved-map action (`app_update_unsave_map {"update": 0|1|2|3}`: 0 discard, 1 overwrite, 2 save new, 3 cancel). */
+internal fun updateUnsavedMapParams(action: Int): JsonObject =
+    JsonObject(mapOf("update" to JsonPrimitive(action)))
+
+suspend fun VacuumSession.updateUnsavedMap(action: Int): V1Response =
+    sendCommandRaw("app_update_unsave_map", updateUnsavedMapParams(action), timeoutMs = MAP_EDIT_TIMEOUT_MS)
+        .requireOk("app_update_unsave_map")
 
 /*
  * Multiple maps, from a second capture (2026-09-29, max_multi_map 4): the official app switched

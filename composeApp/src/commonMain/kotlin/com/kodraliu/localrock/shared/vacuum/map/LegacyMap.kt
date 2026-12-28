@@ -1,7 +1,7 @@
 package com.kodraliu.localrock.shared.vacuum.map
 
 
-fun parseLegacyMap(bytes: ByteArray): ParsedMap {
+fun parseLegacyMap(bytes: ByteArray, carpetCustomCleanSupported: Boolean = false): ParsedMap {
     if (bytes.size < 20) throw MapParseException("Legacy map too short (${bytes.size} bytes)")
     if (bytes[0] != MAGIC_0 || bytes[1] != MAGIC_1) {
         throw MapParseException("Legacy map missing 'rr' magic")
@@ -19,10 +19,16 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
     var path: List<ParsedMapPoint> = emptyList()
     var noGoZones: List<MapZone> = emptyList()
     var noMopZones: List<MapZone> = emptyList()
+    var mopOnlyZones: List<MapZone> = emptyList()
+    var cliffZones: List<MapZone> = emptyList()
     var virtualWalls: List<VirtualWall> = emptyList()
     var carpetAreas: List<MapZone> = emptyList()
+    var ignoreCarpetZones: List<MapZone> = emptyList()
     var flaggedCarpets: List<MapZone>? = null
-    var thresholds: List<MapZone> = emptyList()
+    var realThresholds: List<MapZone> = emptyList()
+    var smartThresholds: List<MapZone> = emptyList()
+    var thresholdSides: List<ThresholdSideRecord> = emptyList()
+    var thresholdTypeHeights: List<Pair<Int, Int>> = emptyList()
     var segmentMaterials: Map<Int, Int> = emptyMap()
     var segmentMaterialDirections: Map<Int, Int> = emptyMap()
     val unmodeledRestrictionBlocks = mutableSetOf<Int>()
@@ -110,13 +116,25 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
                 noGoZones = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.NO_GO)
             BLOCK_FORBIDDEN_MOP_ZONES ->
                 noMopZones = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.NO_MOP)
+            BLOCK_MOP_ONLY_ZONES ->
+                mopOnlyZones = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.MOP_ONLY)
+            BLOCK_CLIFF_ZONES ->
+                cliffZones = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.CLIFF)
+            BLOCK_NO_CARPET_AREAS ->
+                ignoreCarpetZones = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.IGNORE_CARPET)
             BLOCK_VIRTUAL_WALLS -> virtualWalls = parseWalls(bytes, off, blockHeaderLen, blockDataLen)
             BLOCK_CARPET_AREAS ->
                 carpetAreas = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.CARPET)
             BLOCK_CARPETS_WITH_FLAGS ->
                 flaggedCarpets = parseFlaggedCarpets(bytes, off, blockHeaderLen, blockDataLen)
             BLOCK_THRESHOLDS ->
-                thresholds = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.THRESHOLD)
+                realThresholds = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.THRESHOLD)
+            BLOCK_SMART_THRESHOLDS ->
+                smartThresholds = parseQuadZones(bytes, off, blockHeaderLen, blockDataLen, ZoneKind.THRESHOLD)
+            BLOCK_THRESHOLD_SIDES ->
+                thresholdSides = parseThresholdSides(bytes, off, blockHeaderLen, blockDataLen)
+            BLOCK_THRESHOLD_TYPE_HEIGHT ->
+                thresholdTypeHeights = parseThresholdTypeHeights(bytes, off, blockHeaderLen, blockDataLen)
             BLOCK_SEGMENT_MATERIALS -> {
                 // One byte per segment id, indexed from 0 (on the S8 Pro Ultra, segment 21 read 4
                 // and 24 read 3 right after the official app set them to tile and wood).
@@ -174,10 +192,43 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
         off += blockHeaderLen + blockDataLen
     }
 
-    // Block 39 repeats block 22's corners and adds each carpet's flags. Use it only when the two
-    // agree on the count, so a map where they differ can never lose carpets.
-    val carpetsFromFlags = flaggedCarpets?.takeIf { it.size == carpetAreas.size }
+    // On robots with CarpetCustomClean (bit 49), non-empty Block 39 is authoritative even if Block 22
+    // differs in count; on older robots we still require matching counts.
+    val carpetsFromFlags = flaggedCarpets?.takeIf {
+        (carpetCustomCleanSupported && it.isNotEmpty()) || it.size == carpetAreas.size
+    }
     if (carpetsFromFlags != null) carpetAreas = carpetsFromFlags
+
+    val thresholds = buildList {
+        realThresholds.forEachIndexed { index, zone ->
+            val sideRec = thresholdSides.getOrNull(index)
+            val typeHeight = thresholdTypeHeights.getOrNull(index)
+            add(
+                zone.copy(
+                    sillMeta = DoorSillMeta(
+                        sillType = DOOR_SILL_TYPE_REAL,
+                        sides = sideRec?.sides,
+                        attrs = sideRec?.attrs,
+                        sideHeights = sideRec?.sideHeights,
+                        dataType = typeHeight?.first,
+                        heightMm = typeHeight?.second,
+                        fromRobot = true,
+                        originIndex = index,
+                    ),
+                ),
+            )
+        }
+        smartThresholds.forEach { zone ->
+            add(
+                zone.copy(
+                    sillMeta = DoorSillMeta(
+                        sillType = DOOR_SILL_TYPE_SMART,
+                        fromRobot = true,
+                    ),
+                ),
+            )
+        }
+    }
 
     val zoneLines = zoneBlock?.let { (o, h, d) -> parseZoneLines(bytes, o, h, d, imageLeft, imageTop) } ?: emptyList()
 
@@ -246,12 +297,15 @@ fun parseLegacyMap(bytes: ByteArray): ParsedMap {
         pathMm = path,
         noGoZones = noGoZones,
         noMopZones = noMopZones,
+        mopOnlyZones = mopOnlyZones,
+        cliffZones = cliffZones,
         virtualWalls = virtualWalls,
         segmentMaterials = segmentMaterials,
         segmentMaterialDirections = segmentMaterialDirections,
         unmodeledRestrictionBlocks = unmodeledRestrictionBlocks.toSet(),
         format = MapFormat.LEGACY,
         carpetAreas = carpetAreas,
+        ignoreCarpetZones = ignoreCarpetZones,
         carpetFlagsPresent = carpetsFromFlags != null,
         thresholds = thresholds,
         obstacles = obstacles,
@@ -295,19 +349,63 @@ private fun parseQuadZones(bytes: ByteArray, off: Int, headerLen: Int, dataLen: 
     }
 }
 
-/** Block 47: [entryCount] records of a u32 id and four corners of two `u16` values each, in robot millimetres. */
+/** Block 47: [u32Count] records with dynamic stride (dataLen / num), leading u32 zone type, and four u16-pair corners in mm. */
 private fun parseEraserZones(bytes: ByteArray, off: Int, headerLen: Int, dataLen: Int): List<MapZone> {
-    val count = minOf(entryCount(bytes, off, headerLen, dataLen), dataLen / 20)
+    val declared = u32Count(bytes, off, headerLen)
+    if (declared <= 0) return emptyList()
+    val stride = dataLen / declared
+    if (stride < 20) return emptyList()
     val body = off + headerLen
-    return List(count) { i ->
-        val p = body + i * 20 + 4
+    return List(declared) { i ->
+        val rec = body + i * stride
+        val p = rec + 4
         MapZone(
             x0 = u16(bytes, p), y0 = u16(bytes, p + 2),
             x1 = u16(bytes, p + 4), y1 = u16(bytes, p + 6),
             x2 = u16(bytes, p + 8), y2 = u16(bytes, p + 10),
             x3 = u16(bytes, p + 12), y3 = u16(bytes, p + 14),
             kind = ZoneKind.ERASER,
+            eraserType = u32(bytes, rec),
         )
+    }
+}
+
+private data class ThresholdSideRecord(
+    val sides: List<Int>,
+    val attrs: Int?,
+    val sideHeights: List<Int>?,
+)
+
+private fun u32Count(bytes: ByteArray, off: Int, headerLen: Int): Int =
+    if (headerLen >= 12) u32(bytes, off + 8) else 0
+
+/** Block 49 (dsSides): dynamic stride dataLen / num with u8[4] sides, optional u16 attrs (+4), optional u32[4] side_heights (+8..+20). */
+private fun parseThresholdSides(bytes: ByteArray, off: Int, headerLen: Int, dataLen: Int): List<ThresholdSideRecord> {
+    val count = u32Count(bytes, off, headerLen)
+    if (count <= 0) return emptyList()
+    val stride = dataLen / count
+    if (stride < 4) return emptyList()
+    val body = off + headerLen
+    return List(count) { i ->
+        val p = body + i * stride
+        ThresholdSideRecord(
+            sides = List(4) { j -> bytes[p + j].toInt() and 0xff },
+            attrs = if (stride >= 6) u16(bytes, p + 4) else null,
+            sideHeights = if (stride >= 24) List(4) { j -> u32(bytes, p + 8 + j * 4) } else null,
+        )
+    }
+}
+
+/** Block 99 (dsTypeHeight): dynamic stride dataLen / num (>= 22) with 8x u16 corners, u32 dataType (+16), u16 height (+20). */
+private fun parseThresholdTypeHeights(bytes: ByteArray, off: Int, headerLen: Int, dataLen: Int): List<Pair<Int, Int>> {
+    val count = u32Count(bytes, off, headerLen)
+    if (count <= 0) return emptyList()
+    val stride = dataLen / count
+    if (stride < 22) return emptyList()
+    val body = off + headerLen
+    return List(count) { i ->
+        val p = body + i * stride
+        u32(bytes, p + 16) to u16(bytes, p + 20)
     }
 }
 
@@ -433,20 +531,25 @@ private val OBSTACLE_BLOCKS = setOf(
 
 // Identified on an S8 Pro Ultra by adding one of each with the official app and finding the exact
 // captured corners in these blocks (2026-09-28).
+private const val BLOCK_NO_CARPET_AREAS = 19 // set_ignore_carpet_zone
 private const val BLOCK_CARPET_AREAS = 22   // set_carpet_area
-private const val BLOCK_THRESHOLDS = 28     // app_set_smart_door_sill
+private const val BLOCK_MOP_ONLY_ZONES = 23 // save_map type 3
+private const val BLOCK_THRESHOLDS = 28     // app_set_smart_door_sill / app_set_door_sill_blocks (RealSill)
+private const val BLOCK_CLIFF_ZONES = 30    // app_set_smart_cliff_forbidden
+private const val BLOCK_SMART_THRESHOLDS = 31 // app_set_smart_door_sill (SmartSill)
 private const val BLOCK_SEGMENT_MATERIAL_DIRECTIONS = 32
+private const val BLOCK_THRESHOLD_SIDES = 49 // dsSides (sides_infos, attrs, side_heights)
+private const val BLOCK_THRESHOLD_TYPE_HEIGHT = 99 // dsTypeHeight
 
 // Found 2026-09-29 by saving a round and a rectangular carpet with the official app: block 22 got
 // the corners, block 39 the same corners plus one u32 of flags per carpet.
 private const val BLOCK_CARPETS_WITH_FLAGS = 39
 
 /**
- * Restriction blocks that are not parsed: 19 no-carpet areas, 23 no-vacuum areas, 30 cliff areas,
- * 31 smart door-sill areas (block ids known from community Roborock map parsers). They are
- * only detected, never rewritten.
+ * Legacy restriction blocks that are not parsed yet. Blocks 19 (ignore-carpet), 23 (mop-only),
+ * 30 (cliff forbidden), and 31 (smart door sills) are all parsed directly into [ParsedMap].
  */
-internal val UNMODELED_RESTRICTION_BLOCKS = setOf(19, 23, 30, 31)
+internal val UNMODELED_RESTRICTION_BLOCKS = emptySet<Int>()
 private const val BLOCK_DIGEST = 1024
 
 private const val LEGACY_PIXEL_RESOLUTION_M = 0.05f

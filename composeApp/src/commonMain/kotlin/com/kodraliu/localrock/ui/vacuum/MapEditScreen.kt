@@ -180,9 +180,9 @@ private val FLOOR_CHOICES = listOf(
 
 private fun zoneColor(kind: ZoneKind) = when (kind) {
     ZoneKind.NO_GO -> NO_GO_COLOR
-    ZoneKind.NO_MOP -> NO_MOP_COLOR
-    ZoneKind.CARPET -> CARPET_COLOR
-    ZoneKind.THRESHOLD, ZoneKind.ERASER -> THRESHOLD_COLOR
+    ZoneKind.NO_MOP, ZoneKind.MOP_ONLY -> NO_MOP_COLOR
+    ZoneKind.CARPET, ZoneKind.IGNORE_CARPET -> CARPET_COLOR
+    ZoneKind.THRESHOLD, ZoneKind.CLIFF, ZoneKind.ERASER -> THRESHOLD_COLOR
 }
 
 /** Zones that count towards save_map's vertex limit (carpets and thresholds have their own commands). */
@@ -380,7 +380,7 @@ fun MapEditScreen(
                 is Selection.Zone -> when (zones.getOrNull(sel.index)?.kind) {
                     ZoneKind.NO_GO -> saveBlocker == null
                     ZoneKind.CARPET, ZoneKind.THRESHOLD -> indexBlocker == null
-                    ZoneKind.NO_MOP, ZoneKind.ERASER, null -> false
+                    ZoneKind.NO_MOP, ZoneKind.MOP_ONLY, ZoneKind.CLIFF, ZoneKind.IGNORE_CARPET, ZoneKind.ERASER, null -> false
                 }
                 null -> false
             }
@@ -1197,7 +1197,10 @@ private fun kindTitle(kind: ZoneKind?, round: Boolean = false) = when (kind) {
     null -> "Wall"
     ZoneKind.NO_GO -> "No-go zone"
     ZoneKind.NO_MOP -> "No-mop zone"
+    ZoneKind.MOP_ONLY -> "Mop-only area"
+    ZoneKind.CLIFF -> "Cliff zone"
     ZoneKind.CARPET -> if (round) "Round carpet" else "Carpet"
+    ZoneKind.IGNORE_CARPET -> "Ignore-carpet zone"
     ZoneKind.THRESHOLD -> "Threshold"
     ZoneKind.ERASER -> "Removed area"
 }
@@ -1210,7 +1213,8 @@ private fun kindHelp(kind: ZoneKind?, round: Boolean = false) = when {
 private fun kindHelpFor(kind: ZoneKind?) = when (kind) {
     null, ZoneKind.THRESHOLD -> "Drag to move, drag the ends to reshape."
     ZoneKind.NO_GO, ZoneKind.CARPET -> "Drag to move. Corners resize, the knob rotates."
-    ZoneKind.NO_MOP, ZoneKind.ERASER -> "Set in the Roborock app. LocalRock can't change it yet."
+    ZoneKind.NO_MOP, ZoneKind.MOP_ONLY, ZoneKind.CLIFF, ZoneKind.IGNORE_CARPET, ZoneKind.ERASER ->
+        "Set in the Roborock app. LocalRock can't change it yet."
 }
 
 /** Replaces the tool dock while a shape is selected: what it is, and what can be done to it. */
