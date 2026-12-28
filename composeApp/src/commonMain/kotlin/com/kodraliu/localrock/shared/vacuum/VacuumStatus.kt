@@ -53,7 +53,15 @@ data class VacuumStatus(
      * mapFlag of the map the robot has loaded: map_status >> 2 (captured 2026-09-29: 7 with map 1
      * loaded, 11 with map 2), or [UNSAVED_MAP_FLAG] while a new map is being built and not saved.
      */
-    val loadedMapFlag: Int? get() = mapStatus?.let { it shr 2 }
+    val loadedMapFlag: Int?
+        get() = mapStatus?.let { s ->
+            val flag = s shr 2
+            when {
+                flag == UNSAVED_MAP_FLAG -> UNSAVED_MAP_FLAG
+                (s and 0x80) != 0 -> null
+                else -> flag
+            }
+        }
 
     /**
      * True while the robot holds a newly built map that has not been saved. Bit 0 of map_status
@@ -264,13 +272,16 @@ object VacuumErrorCodes {
         97 -> "Check the cleaning solution level"
         98 -> "LiDAR sensor dirty"
         99 -> "Please check the cleaning tray"
-        141 -> "The robot is stuck, or main wheels are jammed"
-        143 -> "The robot is stuck, or main wheels are jammed"
+        141, 143 -> "Wheel motor temperature protection. Wait before resuming."
+        151 -> "Dock water heating error"
         154 -> "Side brush error"
         155 -> "Vacuum fan error"
+        160 -> "Dock dust collection fan error"
+        164 -> "Height sensor error"
+        171, 172 -> "Climbing arm error"
         644 -> "Empty the dustbin"
-        100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 128, 129, 164, 165, 166, 167, 169, 171, 172, 253, 254, 255 -> "Internal error. Reset the robot."
-        126, 127, 130, 131, 134, 145, 147, 148, 149, 150, 151, 152, 153, 156, 157, 158, 159, 160, 163 -> "Dock error. Unplug the dock and plug it back in."
+        100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 128, 129, 165, 166, 167, 169, 253, 254, 255 -> "Internal error. Reset the robot."
+        126, 127, 130, 131, 134, 145, 147, 148, 149, 150, 152, 153, 156, 157, 158, 159, 163 -> "Dock error. Unplug the dock and plug it back in."
         else -> "Error code $code"
     }
 }

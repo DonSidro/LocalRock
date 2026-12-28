@@ -116,7 +116,7 @@ fun nativeTimerState(result: JsonElement?, name: String): String {
     if (matches.size != 1) return "Ambiguous"
     return when ((matches.single().getOrNull(1) as? JsonPrimitive)?.contentOrNull) {
         "on" -> "On"
-        "off" -> "Off"
+        "off", "disable" -> "Off"
         else -> "Unknown"
     }
 }

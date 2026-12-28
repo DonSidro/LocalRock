@@ -50,6 +50,10 @@ class CruiseRecordsTest {
     fun normalCleanStaysOutOfTheCruiseList() {
         val records = listOf(parse(clean, 1794587027), parse(petFailed, 1794433784), parse(cruise, 1794607499), parse(pet, 1794541132))
         assertFalse(records[0].isCruise)
+        assertTrue(records[0].dustCollected)
+        assertEquals(4, records[0].dustCollectionCount)
+        assertEquals("Cruise completed", finishReasonLabel(records[2]))
+        assertEquals("Pet found", finishReasonLabel(records[3]))
         assertEquals(listOf(1794607499L, 1794541132L, 1794433784L), records.cruiseRecords().map { it.beginEpoch })
         assertEquals(listOf(1794587027L), records.cleaningRecords().map { it.beginEpoch })
     }
